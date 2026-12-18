@@ -81,6 +81,7 @@ rejected with a named rule rather than approximated.
 | Shrinker (tests only) preserves the rule, locally minimal | `test_shrink_preserves_rule_and_is_locally_minimal` |
 | Certificates are deterministic | `test_same_input_byte_identical_certificate` |
 | Positions are byte- and scalar-exact | `test_rejection_position_is_byte_and_scalar_exact` |
+| Satisfaction agrees with the npm oracle on 1,107 pairs | `test_agrees_with_node_semver_oracle` |
 
 ## Decisions
 
