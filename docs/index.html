@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ProofRange — a SemVer parser that proves its rejections</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:860px;margin:2rem auto;padding:0 1rem;line-height:1.55;color:#14181f}
+pre{background:#0d1117;color:#d6deeb;padding:1rem;border-radius:8px;overflow:auto;font-size:.82rem}
+code{background:#eef1f5;padding:.1rem .35rem;border-radius:4px}
+h1{line-height:1.2} .lane{color:#57606a}
+</style></head><body>
+<p class="lane">Code Olympics Winter 2026 · Precision lane · solo entry by ALDI FERDIANSYAH</p>
+<h1>ProofRange — a SemVer parser that proves its rejections</h1>
+<p>Most parsers answer “invalid”. ProofRange answers with evidence: every input ends in a
+deterministic, machine-checkable certificate. Accepted ranges carry desugared bounds and a
+three-valued algebra verdict (provably empty with the contradicting bound pair, provably
+non-empty with a witness version, or honestly <em>unknown</em>). Rejections carry a stable
+rule id and the exact position in both UTF-8 byte offset and Unicode scalar index.
+A separate <code>verify</code> command re-derives every verdict with an independent
+implementation that shares no parser code with the producer.</p>
+<p>Run it (Python 3, standard library only):</p>
+<pre>python3 -m proofrange satisfies 1.5.0-alpha '&gt;=1.2.3-alpha &lt;2.0.0'
+python3 -m unittest discover -s tests   # the whole test suite, one command</pre>
+<p>Source, spec and tests: <a href="https://github.com/ALDI19999/semver-proof">github.com/ALDI19999/semver-proof</a>.
+The certificates below are real output of the program, generated from the commands shown.</p>
+<h2>version 01.2.3  →  rejected, rule + exact position</h2><pre>{
+  &quot;cert_version&quot;: 1,
+  &quot;excerpt&quot;: &quot;01.2.3&quot;,
+  &quot;expected&quot;: &quot;major without leading zeros&quot;,
+  &quot;input_sha256&quot;: &quot;734ea5600d712ea487f97f4c9b32fd40d5f080596feec4fa1b100b4324f64a8f&quot;,
+  &quot;kind&quot;: &quot;version&quot;,
+  &quot;message&quot;: &quot;major &#x27;01&#x27; has a leading zero&quot;,
+  &quot;position&quot;: {
+    &quot;byte_end&quot;: 2,
+    &quot;byte_offset&quot;: 0,
+    &quot;scalar_end&quot;: 2,
+    &quot;scalar_index&quot;: 0
+  },
+  &quot;rule_id&quot;: &quot;leading_zero_core&quot;,
+  &quot;verdict&quot;: &quot;rejected&quot;
+}</pre>
+<h2>range &#x27;&gt;=2.0.0 &lt;1.0.0&#x27;  →  provably empty, contradiction witness</h2><pre>{
+  &quot;alternatives&quot;: [
+    {
+      &quot;algebra&quot;: {
+        &quot;verdict&quot;: &quot;provably_empty&quot;,
+        &quot;witness&quot;: {
+          &quot;lower_bound&quot;: &quot;&gt;=2.0.0&quot;,
+          &quot;reason&quot;: &quot;strongest lower bound excludes everything the strongest upper bound allows&quot;,
+          &quot;upper_bound&quot;: &quot;&lt;1.0.0&quot;
+        }
+      },
+      &quot;comparators&quot;: [
+        {
+          &quot;bounds&quot;: [
+            {
+              &quot;op&quot;: &quot;&gt;=&quot;,
+              &quot;version&quot;: {
+                &quot;build&quot;: [],
+                &quot;canonical&quot;: &quot;2.0.0&quot;,
+                &quot;major&quot;: 2,
+                &quot;minor&quot;: 0,
+                &quot;patch&quot;: 0,
+                &quot;prerelease&quot;: []
+              }
+            }
+          ],
+          &quot;gate_tuples&quot;: [],
+          &quot;kind&quot;: &quot;inequality&quot;,
+          &quot;op&quot;: &quot;&gt;=&quot;,
+          &quot;partial&quot;: [
+            2,
+            0,
+            0
+          ],
+          &quot;prerelease&quot;: [],
+          &quot;source&quot;: &quot;&gt;=2.0.0&quot;,
+          &quot;span&quot;: {
+            &quot;scalar_end&quot;: 7,
+            &quot;scalar_index&quot;: 0
+          }
+        },
+        {
+          &quot;bounds&quot;: [
+            {
+              &quot;op&quot;: &quot;&lt;&quot;,
+              &quot;version&quot;: {
+                &quot;build&quot;: [],
+                &quot;canonical&quot;: &quot;1.0.0&quot;,
+                &quot;major&quot;: 1,
+                &quot;minor&quot;: 0,
+                &quot;patch&quot;: 0,
+                &quot;prerelease&quot;: []
+              }
+            }
+          ],
+          &quot;gate_tuples&quot;: [],
+          &quot;kind&quot;: &quot;inequality&quot;,
+          &quot;op&quot;: &quot;&lt;&quot;,
+          &quot;partial&quot;: [
+            1,
+            0,
+            0
+          ],
+          &quot;prerelease&quot;: [],
+          &quot;source&quot;: &quot;&lt;1.0.0&quot;,
+          &quot;span&quot;: {
+            &quot;scalar_end&quot;: 14,
+            &quot;scalar_index&quot;: 8
+          }
+        }
+      ],
+      &quot;gate_tuples&quot;: []
+    }
+  ],
+  &quot;cert_version&quot;: 1,
+  &quot;input_sha256&quot;: &quot;bbe64cf43f910b2044273137eb4847d76c8732e880f6689a12d24952feb4e2ad&quot;,
+  &quot;kind&quot;: &quot;range&quot;,
+  &quot;verdict&quot;: &quot;accepted&quot;
+}</pre>
+<h2>range &#x27;&gt;1.0.0 &lt;1.0.1&#x27;  →  algebra unknown (honest, not claimed)</h2><pre>{
+  &quot;alternatives&quot;: [
+    {
+      &quot;algebra&quot;: {
+        &quot;verdict&quot;: &quot;unknown&quot;,
+        &quot;witness&quot;: {
+          &quot;reason&quot;: &quot;no contradiction pair and no candidate witness; emptiness is not claimed either way&quot;
+        }
+      },
+      &quot;comparators&quot;: [
+        {
+          &quot;bounds&quot;: [
+            {
+              &quot;op&quot;: &quot;&gt;&quot;,
+              &quot;version&quot;: {
+                &quot;build&quot;: [],
+                &quot;canonical&quot;: &quot;1.0.0&quot;,
+                &quot;major&quot;: 1,
+                &quot;minor&quot;: 0,
+                &quot;patch&quot;: 0,
+                &quot;prerelease&quot;: []
+              }
+            }
+          ],
+          &quot;gate_tuples&quot;: [],
+          &quot;kind&quot;: &quot;inequality&quot;,
+          &quot;op&quot;: &quot;&gt;&quot;,
+          &quot;partial&quot;: [
+            1,
+            0,
+            0
+          ],
+          &quot;prerelease&quot;: [],
+          &quot;source&quot;: &quot;&gt;1.0.0&quot;,
+          &quot;span&quot;: {
+            &quot;scalar_end&quot;: 6,
+            &quot;scalar_index&quot;: 0
+          }
+        },
+        {
+          &quot;bounds&quot;: [
+            {
+              &quot;op&quot;: &quot;&lt;&quot;,
+              &quot;version&quot;: {
+                &quot;build&quot;: [],
+                &quot;canonical&quot;: &quot;1.0.1&quot;,
+                &quot;major&quot;: 1,
+                &quot;minor&quot;: 0,
+                &quot;patch&quot;: 1,
+                &quot;prerelease&quot;: []
+              }
+            }
+          ],
+          &quot;gate_tuples&quot;: [],
+          &quot;kind&quot;: &quot;inequality&quot;,
+          &quot;op&quot;: &quot;&lt;&quot;,
+          &quot;partial&quot;: [
+            1,
+            0,
+            1
+          ],
+          &quot;prerelease&quot;: [],
+          &quot;source&quot;: &quot;&lt;1.0.1&quot;,
+          &quot;span&quot;: {
+            &quot;scalar_end&quot;: 13,
+            &quot;scalar_index&quot;: 7
+          }
+        }
+      ],
+      &quot;gate_tuples&quot;: []
+    }
+  ],
+  &quot;cert_version&quot;: 1,
+  &quot;input_sha256&quot;: &quot;a3f723c2655b2234c9f5f408c4aa0725ed5607cff5526c2d157207262a5a9adc&quot;,
+  &quot;kind&quot;: &quot;range&quot;,
+  &quot;verdict&quot;: &quot;accepted&quot;
+}</pre>
+<h2>satisfies 1.5.0-alpha &#x27;&gt;=1.2.3-alpha &lt;2.0.0&#x27;  →  bounds pass, prerelease gate refuses</h2><pre>{
+  &quot;alternatives&quot;: [
+    {
+      &quot;algebra&quot;: {
+        &quot;verdict&quot;: &quot;provably_non_empty&quot;,
+        &quot;witness&quot;: {
+          &quot;version&quot;: &quot;1.2.3-alpha&quot;
+        }
+      },
+      &quot;comparators&quot;: [
+        {
+          &quot;bounds&quot;: [
+            {
+              &quot;op&quot;: &quot;&gt;=&quot;,
+              &quot;version&quot;: {
+                &quot;build&quot;: [],
+                &quot;canonical&quot;: &quot;1.2.3-alpha&quot;,
+                &quot;major&quot;: 1,
+                &quot;minor&quot;: 2,
+                &quot;patch&quot;: 3,
+                &quot;prerelease&quot;: [
+                  &quot;alpha&quot;
+                ]
+              }
+            }
+          ],
+          &quot;gate_tuples&quot;: [
+            [
+              1,
+              2,
+              3
+            ]
+          ],
+          &quot;kind&quot;: &quot;inequality&quot;,
+          &quot;op&quot;: &quot;&gt;=&quot;,
+          &quot;partial&quot;: [
+            1,
+            2,
+            3
+          ],
+          &quot;prerelease&quot;: [
+            &quot;alpha&quot;
+          ],
+          &quot;source&quot;: &quot;&gt;=1.2.3-alpha&quot;,
+          &quot;span&quot;: {
+            &quot;scalar_end&quot;: 13,
+            &quot;scalar_index&quot;: 0
+          }
+        },
+        {
+          &quot;bounds&quot;: [
+            {
+              &quot;op&quot;: &quot;&lt;&quot;,
+              &quot;version&quot;: {
+                &quot;build&quot;: [],
+                &quot;canonical&quot;: &quot;2.0.0&quot;,
+                &quot;major&quot;: 2,
+                &quot;minor&quot;: 0,
+                &quot;patch&quot;: 0,
+                &quot;prerelease&quot;: []
+              }
+            }
+          ],
+          &quot;gate_tuples&quot;: [],
+          &quot;kind&quot;: &quot;inequality&quot;,
+          &quot;op&quot;: &quot;&lt;&quot;,
+          &quot;partial&quot;: [
+            2,
+            0,
+            0
+          ],
+          &quot;prerelease&quot;: [],
+          &quot;source&quot;: &quot;&lt;2.0.0&quot;,
+          &quot;span&quot;: {
+            &quot;scalar_end&quot;: 20,
+            &quot;scalar_index&quot;: 14
+          }
+        }
+      ],
+      &quot;gate_tuples&quot;: [
+        [
+          1,
+          2,
+          3
+        ]
+      ]
+    }
+  ],
+  &quot;cert_version&quot;: 1,
+  &quot;input_sha256&quot;: &quot;c95f99bed09fdbafe31d5be0d4675744f0d77ea556a2fb7a6f9fd4d55ce32263&quot;,
+  &quot;kind&quot;: &quot;satisfies&quot;,
+  &quot;trace&quot;: [
+    {
+      &quot;alternative&quot;: 0,
+      &quot;bounds&quot;: [
+        {
+          &quot;bound&quot;: &quot;&gt;=1.2.3-alpha&quot;,
+          &quot;holds&quot;: true
+        },
+        {
+          &quot;bound&quot;: &quot;&lt;2.0.0&quot;,
+          &quot;holds&quot;: true
+        }
+      ],
+      &quot;bounds_ok&quot;: true,
+      &quot;gate_ok&quot;: false,
+      &quot;gate_reason&quot;: &quot;no written comparator carries prerelease on [1, 5, 0]&quot;,
+      &quot;satisfied&quot;: false
+    }
+  ],
+  &quot;verdict&quot;: &quot;does_not_satisfy&quot;,
+  &quot;version&quot;: {
+    &quot;build&quot;: [],
+    &quot;canonical&quot;: &quot;1.5.0-alpha&quot;,
+    &quot;major&quot;: 1,
+    &quot;minor&quot;: 5,
+    &quot;patch&quot;: 0,
+    &quot;prerelease&quot;: [
+      &quot;alpha&quot;
+    ]
+  }
+}</pre>
+</body></html>
