@@ -1,0 +1,189 @@
+"""Command line interface.
+
+Exit codes: 0 accepted / satisfies / certificate valid;
+1 rejected / does not satisfy / certificate invalid; 2 usage error.
+--json prints exactly one JSON object on stdout. No input, however hostile,
+produces a traceback: the top level converts even unexpected errors into a
+structured rejection (and the test suite asserts that path is never needed
+for the named edge cases).
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+
+from .cert import (
+    range_certificate,
+    satisfies_certificate,
+    to_json,
+    version_certificate,
+)
+from .verifier import verify
+
+USAGE = """ProofRange — proof-carrying SemVer (Precision lane)
+
+Usage:
+  python3 -m proofrange version <input> [--json]
+  python3 -m proofrange range <input> [--json]
+  python3 -m proofrange satisfies <version> <range> [--json]
+  python3 -m proofrange verify <kind> <input> [<input2>] < certificate.json
+  python3 -m proofrange <version|range> --stdin [--json]
+
+kind for verify is version, range or satisfies (satisfies takes two inputs).
+Exit codes: 0 accepted/satisfies/valid, 1 rejected/does-not-satisfy/invalid,
+2 usage error. See SPEC.md for the locked dialect and certificate schema.
+"""
+
+
+def _bytes_of(argument: str) -> bytes:
+    # surrogatepass lets undecodable argv bytes reach the gate as bytes,
+    # where they are rejected as invalid_utf8 instead of crashing here.
+    return argument.encode("utf-8", "surrogatepass")
+
+
+def _human(cert: dict) -> str:
+    verdict = cert["verdict"]
+    kind = cert["kind"]
+    if verdict == "rejected":
+        sub = cert.get("version_certificate") or cert.get("range_certificate") or cert
+        position = sub["position"]
+        return (
+            f"REJECTED [{sub['rule_id']}] {sub['message']}\n"
+            f"  at byte {position['byte_offset']}, scalar {position['scalar_index']}"
+            f"  excerpt: {sub['excerpt']!r}\n"
+            f"  expected: {sub['expected']}"
+        )
+    if kind == "version":
+        version = cert["version"]
+        return (
+            f"ACCEPTED version {version['canonical']}\n"
+            f"  core {version['major']}.{version['minor']}.{version['patch']}"
+            f"  prerelease {version['prerelease'] or '-'}"
+            f"  build {version['build'] or '-'} (ignored for precedence)"
+        )
+    if kind == "range":
+        lines = ["ACCEPTED range"]
+        for index, alternative in enumerate(cert["alternatives"]):
+            bounds = [
+                bound["op"] + bound["version"]["canonical"]
+                for comp in alternative["comparators"]
+                for bound in comp["bounds"]
+            ]
+            algebra = alternative["algebra"]
+            lines.append(
+                f"  alternative {index}: {' '.join(bounds)}"
+                f"  gate {alternative['gate_tuples'] or '-'}"
+                f"  algebra {algebra['verdict']} {algebra['witness']}"
+            )
+        return "\n".join(lines)
+    if kind == "satisfies":
+        lines = [
+            f"{'SATISFIES' if verdict == 'satisfies' else 'DOES NOT SATISFY'}"
+            f"  {cert['version']['canonical']}"
+        ]
+        for trace in cert["trace"]:
+            lines.append(
+                f"  alternative {trace['alternative']}: "
+                f"bounds_ok={trace['bounds_ok']} gate_ok={trace['gate_ok']}"
+                f" ({trace['gate_reason']})"
+            )
+        return "\n".join(lines)
+    return verdict
+
+
+def _emit(cert, as_json):
+    print(to_json(cert) if as_json else _human(cert))
+    return 0 if cert["verdict"] in ("accepted", "satisfies") else 1
+
+
+def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    as_json = "--json" in argv
+    argv = [arg for arg in argv if arg != "--json"]
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(USAGE)
+        return 0 if argv else 2
+    command, args = argv[0], argv[1:]
+    try:
+        if command in ("version", "range"):
+            if args == ["--stdin"]:
+                data = sys.stdin.buffer.read(65536)
+            elif len(args) == 1:
+                data = _bytes_of(args[0])
+            else:
+                print(USAGE, file=sys.stderr)
+                return 2
+            cert = (
+                version_certificate(data)
+                if command == "version"
+                else range_certificate(data)
+            )
+            return _emit(cert, as_json)
+        if command == "satisfies":
+            if len(args) != 2:
+                print(USAGE, file=sys.stderr)
+                return 2
+            cert = satisfies_certificate(_bytes_of(args[0]), _bytes_of(args[1]))
+            return _emit(cert, as_json)
+        if command == "verify":
+            if not args or args[0] not in ("version", "range", "satisfies"):
+                print(USAGE, file=sys.stderr)
+                return 2
+            kind = args[0]
+            inputs = [_bytes_of(arg) for arg in args[1:]]
+            if len(inputs) != (2 if kind == "satisfies" else 1):
+                print(USAGE, file=sys.stderr)
+                return 2
+            raw = sys.stdin.buffer.read(1 << 20)
+            try:
+                cert = json.loads(raw.decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                result = {
+                    "valid": False,
+                    "checks": [
+                        {
+                            "check": "certificate_is_json",
+                            "ok": False,
+                            "detail": "stdin is not a JSON certificate",
+                        }
+                    ],
+                }
+                print(json.dumps(result, sort_keys=True) if as_json else "INVALID certificate: not JSON")
+                return 1
+            result = verify(kind, inputs, cert)
+            if as_json:
+                print(json.dumps(result, sort_keys=True))
+            else:
+                print("VALID certificate" if result["valid"] else "INVALID certificate")
+                for check in result["checks"]:
+                    mark = "ok " if check["ok"] else "FAIL"
+                    detail = f" — {check['detail']}" if check["detail"] else ""
+                    print(f"  [{mark}] {check['check']}{detail}")
+            return 0 if result["valid"] else 1
+        print(USAGE, file=sys.stderr)
+        return 2
+    except BrokenPipeError:
+        return 1
+    except Exception as err:  # last-resort guard: never leak a traceback
+        cert = {
+            "cert_version": 1,
+            "kind": command,
+            "verdict": "rejected",
+            "rule_id": "internal_error",
+            "message": f"unexpected internal error: {type(err).__name__}",
+            "expected": "a structured result",
+            "position": {
+                "byte_offset": 0,
+                "byte_end": 0,
+                "scalar_index": 0,
+                "scalar_end": 0,
+            },
+            "excerpt": "",
+        }
+        print(to_json(cert) if as_json else _human(cert))
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
