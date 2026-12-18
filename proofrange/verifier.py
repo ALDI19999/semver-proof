@@ -382,11 +382,12 @@ def _rule_witness(rule, data, text, start, end):
         return span is not None and len(span) > 64
     if rule in ("empty_core_component", "empty_prerelease_identifier",
                 "empty_build_identifier"):
-        return start >= len(text) or char in ".+-"
+        return (start >= len(text) or char in ".+- \t"
+                or (start > 0 and text[start - 1] in ".+-"))
     if rule == "missing_core_component":
         return start >= len(text)
     if rule == "expected_digit":
-        return bool(char) and not char.isdigit()
+        return bool(char) and char not in "0123456789"
     if rule == "expected_dot":
         return bool(char) and char != "."
     if rule == "too_many_core_components":
@@ -398,11 +399,21 @@ def _rule_witness(rule, data, text, start, end):
     if rule == "too_many_comparators":
         return len(text.replace("||", " ").split()) > 64
     if rule == "single_pipe":
-        return char == "|" and text[start:start + 2] != "||" and text[max(0, start - 1):start + 1] != "||"
+        if char != "|":
+            return False
+        lo = start
+        while lo > 0 and text[lo - 1] == "|":
+            lo -= 1
+        hi = start
+        while hi < len(text) and text[hi] == "|":
+            hi += 1
+        return (hi - lo) % 2 == 1
     if rule == "build_in_range":
         return char == "+"
     if rule == "invalid_character":
-        return bool(char) and not (char.isascii() and (char.isalnum() or char in ".-+<>~=^|*xX \t"))
+        # A digit or '.' would have continued the grammar, and whitespace
+        # has its own rule; anything else here is genuinely unexpected.
+        return bool(char) and char not in "0123456789. \t"
     if rule == "invalid_comparator":
         return bool(span) and not span.replace(".", "").isdigit()
     if rule == "wildcard_before_number":

@@ -263,7 +263,7 @@ def _parse_partial(text, start, end):
                 f"{names[index]} component is empty",
                 f"a numeric {names[index]} or a wildcard",
                 part_start,
-                part_start + 1,
+                min(part_start + 1, end),
             )
         if part in _WILDCARDS:
             seen_wildcard = True

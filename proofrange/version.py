@@ -356,6 +356,13 @@ def parse_version(text: str, offset: int = 0, stop_at=None) -> Version:
                 scan.pos + 1,
             )
         scan.pos += 1
+        if not scan.peek():
+            scan.fail(
+                "empty_core_component",
+                f"{name} component is empty",
+                f"a numeric {name}",
+                scan.pos,
+            )
         value = _read_core_number(scan, name)
         if name == "minor":
             minor = value
