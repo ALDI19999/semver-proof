@@ -47,6 +47,32 @@ def _is_int(value):
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def _strict_eq(claimed, expected):
+    """Type-strict equality for certificate claims.
+
+    JSON true and 1.0 are not the integer 1, and 1 is not the boolean
+    true, however Python's == feels about it. A type-confused claim is
+    tampering, so scalars must match in type as well as value.
+    """
+    if isinstance(expected, bool) or isinstance(claimed, bool):
+        return type(claimed) is type(expected) and claimed == expected
+    if isinstance(expected, dict):
+        return (
+            isinstance(claimed, dict)
+            and set(claimed) == set(expected)
+            and all(_strict_eq(claimed[key], expected[key]) for key in expected)
+        )
+    if isinstance(expected, (list, tuple)):
+        return (
+            isinstance(claimed, list)
+            and len(claimed) == len(expected)
+            and all(_strict_eq(a, b) for a, b in zip(claimed, expected))
+        )
+    if isinstance(expected, int):
+        return _is_int(claimed) and claimed == expected
+    return type(claimed) is type(expected) and claimed == expected
+
+
 def _ident_ok(ident, prerelease):
     if not isinstance(ident, str) or not ident or len(ident) > 64:
         return False
@@ -447,7 +473,7 @@ def _check_alternatives(checks, text, alternatives):
 
             expected_claims = _read_comparator_source(comparator.get("source"))
             claims_ok = expected_claims is not None and all(
-                comparator.get(field) == expected_claims[field]
+                _strict_eq(comparator.get(field), expected_claims[field])
                 for field in expected_claims
             )
             if expected_claims is not None and expected_claims["kind"] != "hyphen":
@@ -492,7 +518,7 @@ def _check_alternatives(checks, text, alternatives):
         claimed_gate = alternative.get("gate_tuples")
         checks.add(
             f"alternative_{alt_index}_gate_tuples",
-            claimed_gate == gate,
+            _strict_eq(claimed_gate, gate),
             f"claimed {_short(claimed_gate)} vs re-derived {_short(gate)}",
         )
         _check_algebra(checks, alt_index, alternative, bounds, gate)
@@ -871,8 +897,9 @@ def _check_rejection(checks, data, cert):
     )
     checks.add(
         "message_and_expected_present",
-        isinstance(cert.get("message"), str) and bool(cert["message"])
-        and isinstance(cert.get("expected"), str) and bool(cert["expected"]),
+        isinstance(cert.get("message"), str) and 0 < len(cert["message"]) <= 512
+        and isinstance(cert.get("expected"), str)
+        and 0 < len(cert["expected"]) <= 512,
     )
     if rule in _KNOWN_RULES:
         checks.add(
@@ -966,6 +993,101 @@ def _schema_ok(kind, cert):
     return expected is not None and set(cert) == expected
 
 
+_VERSION_KEYS = {"major", "minor", "patch", "prerelease", "build", "canonical"}
+_COMPARATOR_KEYS = {
+    "kind", "op", "partial", "prerelease", "gate_tuples", "source",
+    "span", "bounds",
+}
+_WITNESS_KEY_SETS = (
+    {"version"},
+    {"reason"},
+    {"upper_bound", "reason"},
+    {"lower_bound", "upper_bound", "reason"},
+)
+
+
+def _keys_exact(obj, expected):
+    # A non-object is some other check's failure; an object with the
+    # wrong key set is schema tampering.
+    return not isinstance(obj, dict) or set(obj) == expected
+
+
+def _nested_schema_ok(cert):
+    """Exact v1 key sets at every level below the top.
+
+    An extra field smuggled inside a version claim, alternative,
+    comparator, span, bound, algebra witness, trace entry, position,
+    or sub-certificate is tampering, exactly as at the top level.
+    """
+    if not _keys_exact(cert.get("version"), _VERSION_KEYS):
+        return False
+    if not _keys_exact(
+        cert.get("position"),
+        {"byte_offset", "byte_end", "scalar_index", "scalar_end"},
+    ):
+        return False
+    alternatives = cert.get("alternatives")
+    if isinstance(alternatives, list):
+        for alternative in alternatives:
+            if not _keys_exact(
+                alternative, {"comparators", "gate_tuples", "algebra"}
+            ):
+                return False
+            if not isinstance(alternative, dict):
+                continue
+            algebra = alternative.get("algebra")
+            if not _keys_exact(algebra, {"verdict", "witness"}):
+                return False
+            if isinstance(algebra, dict):
+                witness = algebra.get("witness")
+                if isinstance(witness, dict) and set(witness) not in _WITNESS_KEY_SETS:
+                    return False
+            comparators = alternative.get("comparators")
+            if not isinstance(comparators, list):
+                continue
+            for comparator in comparators:
+                if isinstance(comparator, dict):
+                    expected = _COMPARATOR_KEYS
+                    if comparator.get("kind") == "hyphen":
+                        expected = expected | {
+                            "hyphen_upper", "hyphen_upper_prerelease",
+                        }
+                    if set(comparator) != expected:
+                        return False
+                    if not _keys_exact(
+                        comparator.get("span"),
+                        {"scalar_index", "scalar_end"},
+                    ):
+                        return False
+                    bounds = comparator.get("bounds")
+                    if isinstance(bounds, list):
+                        for bound in bounds:
+                            if not _keys_exact(bound, {"op", "version"}):
+                                return False
+                            if isinstance(bound, dict) and not _keys_exact(
+                                bound.get("version"), _VERSION_KEYS
+                            ):
+                                return False
+    trace = cert.get("trace")
+    if isinstance(trace, list):
+        for entry in trace:
+            if not _keys_exact(
+                entry,
+                {"alternative", "bounds", "bounds_ok", "gate_ok",
+                 "gate_reason", "satisfied"},
+            ):
+                return False
+            if isinstance(entry, dict) and isinstance(entry.get("bounds"), list):
+                for bound in entry["bounds"]:
+                    if not _keys_exact(bound, {"bound", "holds"}):
+                        return False
+    for sub_key in ("version_certificate", "range_certificate"):
+        sub = cert.get(sub_key)
+        if isinstance(sub, dict) and not _nested_schema_ok(sub):
+            return False
+    return True
+
+
 def verify(kind, inputs, cert):
     """kind: version|range|satisfies. inputs: list of raw bytes (1 or 2).
     Returns {valid, checks:[...]}. Never raises on a malformed
@@ -988,7 +1110,8 @@ def _verify(kind, inputs, cert):
     if not isinstance(cert, dict):
         checks.add("certificate_is_object", False)
         return {"valid": False, "checks": checks.items}
-    checks.add("cert_version", cert.get("cert_version") == 1)
+    checks.add("cert_version", _is_int(cert.get("cert_version"))
+               and cert.get("cert_version") == 1)
     checks.add("kind_matches", cert.get("kind") == kind,
                f"claimed {_short(cert.get('kind'))}")
     if kind == "satisfies":
@@ -999,6 +1122,7 @@ def _verify(kind, inputs, cert):
     verdict = cert.get("verdict")
     checks.add("schema_exact_keys", _schema_ok(kind, cert),
                f"keys {_short(sorted(cert))}")
+    checks.add("nested_schema_exact_keys", _nested_schema_ok(cert))
 
     if verdict == "rejected" and kind in ("version", "range"):
         _check_rejection(checks, inputs[0], cert)
@@ -1006,13 +1130,13 @@ def _verify(kind, inputs, cert):
         _check_version_claim(checks, _text_of(inputs[0]), cert.get("version"))
         checks.add(
             "rules_fired_exact",
-            cert.get("rules_fired") == [
+            _strict_eq(cert.get("rules_fired"), [
                 "core_three_numeric_components",
                 "no_leading_zeros_in_core",
                 "prerelease_identifiers_valid",
                 "build_identifiers_valid",
                 "build_ignored_for_precedence",
-            ],
+            ]),
         )
     elif kind == "range" and verdict == "accepted":
         _check_alternatives(checks, _text_of(inputs[0]), cert.get("alternatives"))
@@ -1023,7 +1147,8 @@ def _verify(kind, inputs, cert):
         checks.add("rejected_part_named", part in ("version", "range"))
         if isinstance(sub, dict):
             checks.add("sub_certificate_kind",
-                       sub.get("kind") == part and sub.get("cert_version") == 1
+                       sub.get("kind") == part and _is_int(sub.get("cert_version"))
+                       and sub.get("cert_version") == 1
                        and sub.get("verdict") == "rejected")
             checks.add("sub_certificate_hash",
                        sub.get("input_sha256") == _sha(sub_input))
@@ -1051,7 +1176,7 @@ def _verify(kind, inputs, cert):
             )
             checks.add(
                 "trace_recomputed",
-                cert.get("trace") == _expected_trace(version, derived),
+                _strict_eq(cert.get("trace"), _expected_trace(version, derived)),
                 "trace must match the re-derived per-bound evaluation",
             )
     else:

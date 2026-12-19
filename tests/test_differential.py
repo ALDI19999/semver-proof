@@ -1,7 +1,7 @@
 """Differential corpus against the npm oracle.
 
 The fixture (tests/differential_fixture.json) records node-semver's
-satisfies() verdict for 2,333 version/range pairs, generated once during
+satisfies() verdict for 3,113 version/range pairs, generated once during
 the build window from the semver package bundled with npm. The test itself
 needs no Node and no network: it asserts ProofRange agrees with the oracle
 on every pair. Intentional deviations (empty range, build metadata in a

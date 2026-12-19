@@ -78,3 +78,78 @@ class ExtraFieldCertificateTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NestedExtraFieldCertificateTest(unittest.TestCase):
+    """Exact schema applies at every level, not only the top: an extra
+    field smuggled inside version/alternative/comparator/span/bound/
+    algebra/witness/position is tampering (fuzz 19 Dec, evening)."""
+
+    def test_extra_nested_field_is_tampered(self):
+        cases = []
+        cert = version_certificate(b"1.2.3-alpha.1+build.5")
+        cases.append(("version", [b"1.2.3-alpha.1+build.5"], cert,
+                      lambda c: c["version"]))
+        cert = range_certificate(b"^1.2.3 || 1.2.3 - 2.3.4")
+        rng = b"^1.2.3 || 1.2.3 - 2.3.4"
+        cases += [
+            ("range", [rng], cert, lambda c: c["alternatives"][0]),
+            ("range", [rng], cert,
+             lambda c: c["alternatives"][0]["comparators"][0]),
+            ("range", [rng], cert,
+             lambda c: c["alternatives"][0]["comparators"][0]["span"]),
+            ("range", [rng], cert,
+             lambda c: c["alternatives"][0]["comparators"][0]["bounds"][0]),
+            ("range", [rng], cert,
+             lambda c: c["alternatives"][0]["comparators"][0]["bounds"][0]["version"]),
+            ("range", [rng], cert, lambda c: c["alternatives"][0]["algebra"]),
+            ("range", [rng], cert,
+             lambda c: c["alternatives"][0]["algebra"]["witness"]),
+            ("range", [rng], cert,
+             lambda c: c["alternatives"][1]["comparators"][0]),
+        ]
+        cert = satisfies_certificate(b"1.5.0", b"^1.2.3")
+        cases += [
+            ("satisfies", [b"1.5.0", b"^1.2.3"], cert, lambda c: c["version"]),
+            ("satisfies", [b"1.5.0", b"^1.2.3"], cert, lambda c: c["trace"][0]),
+            ("satisfies", [b"1.5.0", b"^1.2.3"], cert,
+             lambda c: c["trace"][0]["bounds"][0]),
+        ]
+        cert = version_certificate(b"01.2.3")
+        cases.append(("version", [b"01.2.3"], cert, lambda c: c["position"]))
+        cert = satisfies_certificate(b"bad", b"^1")
+        cases.append(("satisfies", [b"bad", b"^1"], cert,
+                      lambda c: c["version_certificate"]["position"]))
+        for kind, args, cert, pick in cases:
+            forged = copy.deepcopy(cert)
+            pick(forged)["extra_claim"] = "lies"
+            self.assertFalse(verify(kind, args, forged)["valid"],
+                             f"{kind} nested extra at {pick(forged).keys()}")
+
+
+class StrictJsonTypeCertificateTest(unittest.TestCase):
+    """JSON true/1.0 are not the integer 1: type-confused claims that
+    Python equality would wave through are tampering."""
+
+    def test_cert_version_must_be_int_one(self):
+        for bad in (True, 1.0):
+            cert = version_certificate(b"1.2.3")
+            cert["cert_version"] = bad
+            self.assertFalse(verify("version", [b"1.2.3"], cert)["valid"], bad)
+
+    def test_partial_components_must_be_ints(self):
+        for bad in (True, 1.0):
+            cert = range_certificate(b"^1.2.3")
+            cert["alternatives"][0]["comparators"][0]["partial"][0] = bad
+            self.assertFalse(verify("range", [b"^1.2.3"], cert)["valid"], bad)
+
+    def test_trace_booleans_must_be_booleans(self):
+        cert = satisfies_certificate(b"1.5.0", b"^1.2.3")
+        cert["trace"][0]["bounds"][0]["holds"] = 1.0
+        self.assertFalse(
+            verify("satisfies", [b"1.5.0", b"^1.2.3"], cert)["valid"])
+
+    def test_rejection_text_is_bounded(self):
+        cert = version_certificate(b"01.2.3")
+        cert["message"] = "x" * 5000
+        self.assertFalse(verify("version", [b"01.2.3"], cert)["valid"])

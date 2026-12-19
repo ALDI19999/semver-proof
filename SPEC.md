@@ -179,10 +179,15 @@ re-derives bounds/algebra/trace, and audits `unknown` with its own
 candidate search. A certificate whose claims agree with each other but
 not with the input — a rewritten partial, a dropped comparator, a
 flipped trace — is invalid. Certificate JSON with duplicate keys is
-rejected by the CLI before verification. The top-level key set is exact
-per kind/verdict (extra or missing fields are tampering), and `verify`
-never raises on a malformed certificate — including integers with
-thousands of digits, which are invalid, not a crash.
+rejected by the CLI before verification. The key set is exact at every level — top-level per kind/verdict, and
+inside version claims, alternatives, comparators, spans, bounds,
+algebra witnesses, trace entries, positions, and sub-certificates
+(extra or missing fields are tampering). Claim types are strict JSON
+types: `true` and `1.0` are not the integer `1`, and `1` is not a
+boolean. Rejection `message`/`expected` are present and bounded
+(≤512 chars). `verify` never raises on a malformed certificate —
+including integers with thousands of digits, which are invalid, not
+a crash.
 
 ## 7. Exit codes
 

@@ -80,13 +80,13 @@ rejected with a named rule rather than approximated.
 | Prerelease gate decides satisfaction, trace names it | `test_satisfaction_cases`, `test_trace_names_the_gate_decision` |
 | Algebra verdicts are witnessed; `unknown` is honest | `test_provably_empty_with_contradiction_witness`, `test_provably_non_empty_with_witness_version`, `test_unknown_is_honest_not_claimed`, `test_successor_window_is_provably_empty`, `test_less_or_greater_than_wildcard_is_empty_like_npm` |
 | Tampered certificates fail verification | `TestTamperResistance`, `TestCertificateBinding` |
-| Hostile certificates (5001-digit integers, extra/missing fields) are invalid, never a crash | `HugeIntegerCertificateTest`, `ExtraFieldCertificateTest` |
+| Hostile certificates (5001-digit integers, extra/missing fields at any nesting level, JSON true/1.0 type confusion) are invalid, never a crash | `HugeIntegerCertificateTest`, `ExtraFieldCertificateTest`, `NestedExtraFieldCertificateTest`, `StrictJsonTypeCertificateTest` |
 | Hostile bytes end in structured rejection, no traceback | `test_hostile_bytes_rejected_with_named_rule`, `test_json_mode_is_one_object_no_traceback` |
 | Seeded mutations never crash and always verify | `test_version_mutations`, `test_range_mutations`, `test_random_bytes` |
 | Shrinker (tests only) preserves the rule, locally minimal | `test_shrink_preserves_rule_and_is_locally_minimal` |
 | Certificates are deterministic | `test_same_input_byte_identical_certificate` |
 | Positions are byte- and scalar-exact | `test_rejection_position_is_byte_and_scalar_exact` |
-| Satisfaction agrees with the npm oracle on 2,333 pairs | `test_agrees_with_node_semver_oracle` |
+| Satisfaction agrees with the npm oracle on 3,113 pairs | `test_agrees_with_node_semver_oracle` |
 
 ## Decisions
 
