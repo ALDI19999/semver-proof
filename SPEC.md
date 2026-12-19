@@ -70,10 +70,11 @@ here. Anything not in this section is rejected loudly, never guessed.
 ```
 range       := alternative ("||" alternative)*      ; OR, max 16 alternatives
 alternative := comparator (separator comparator)*   ; AND, max 64 comparators
+             | partial separator "-" separator partial   ; hyphen range,
+               ; which must be the whole alternative, as in npm
 separator   := (space | tab)+
 comparator  := "*" | "x" | "X"
              | [op] partial
-             | partial separator "-" separator partial   ; hyphen range
 op          := "<" | "<=" | ">" | ">=" | "=" | "^" | "~"
 partial     := major ["." minor ["." patch ["-" prerelease]]]
                ; each component numeric (no leading zeros) or x/X/*
@@ -88,6 +89,8 @@ so `<2.0.0-0` excludes `2.0.0-alpha` as well as `2.0.0`):
 | `1.2` / `1.2.x`| `>=1.2.0 <1.3.0-0`                    |
 | `1` / `1.x`    | `>=1.0.0 <2.0.0-0`                    |
 | `*`            | `>=0.0.0` (prerelease gate still applies) |
+| `<*` / `>*`    | `<0.0.0-0` (the empty range, as in npm) |
+| `>=*`/`<=*`/`=*`| `>=0.0.0`                             |
 | `>1.2.x`       | `>=1.3.0`                             |
 | `>=1.2.x`      | `>=1.2.0`                             |
 | `<1.2.x`       | `<1.2.0-0`                            |
@@ -105,6 +108,8 @@ so `<2.0.0-0` excludes `2.0.0-alpha` as well as `2.0.0`):
 | `1.2.3 - 2.3.4`| `>=1.2.3 <=2.3.4`                     |
 | `1.2 - 2.3`    | `>=1.2.0 <2.4.0-0`                    |
 | `1.2.3 - 2`    | `>=1.2.3 <3.0.0-0`                    |
+| `* - 2.3.4`    | `>=0.0.0 <=2.3.4`                     |
+| `1.2.3 - *`    | `>=1.2.3` (no upper bound)            |
 
 Prerelease gate (npm rule, pinned): a version carrying a prerelease tag
 satisfies an alternative only if at least one comparator **written in that
@@ -120,24 +125,33 @@ Named deviations from npm (each is a tested edge case, not a bug):
   npm silently drops it.
 - A `v` prefix is rejected everywhere (`expected_digit` / `invalid_comparator`).
 - `^` and `~` require a numeric major (`wildcard_major_not_allowed` for `^*`).
-- A wildcard followed by a number (`1.x.3`) is rejected
-  (`wildcard_before_number`).
+- A wildcard followed by a number (`1.x.3`, `x.2.x`) is rejected
+  (`wildcard_before_number`); npm silently reads `x.2.x` as `*`.
 - A single `|` is rejected (`single_pipe`); commas are rejected
   (`invalid_character`). Only `||` separates alternatives.
 - An operator may be separated from its partial by spaces (`>= 1.2.3`),
   as in npm. A hyphen range requires spaces on both sides of `-`;
-  `1.2.3-2.3.4` is one exact version with prerelease `2.3.4`.
+  `1.2.3-2.3.4` is one exact version with prerelease `2.3.4`. A hyphen
+  range combined with other comparators is rejected
+  (`hyphen_not_alone`), as in npm.
 
 ## 5. Range algebra verdict (three-valued, witnessed)
 
 For each alternative the certificate states one of:
 
 - `provably_empty` — with the two primitive bounds that contradict each
-  other (strongest lower bound vs strongest upper bound) as the witness.
+  other (strongest lower bound vs strongest upper bound) as the witness;
+  or a strict bound below `0.0.0-0`, the minimum version; or a strict
+  window `>X <successor(X)` (`1.0.0` → `1.0.1-0`, `1.0.0-alpha` →
+  `1.0.0-alpha.0`), inside which no version exists.
 - `provably_non_empty` — with a concrete witness version that satisfies
   the alternative, found by testing a bounded candidate set derived from
-  the bounds.
-- `unknown` — no contradiction pair and no candidate witness found.
+  the bounds. The witness must itself be a version inside the resource
+  limits of section 3; if every witness would need a 16-digit component,
+  the verdict is `unknown`, not a witness the grammar would reject.
+  (Synthetic desugared bounds, e.g. the `<1000000000000000.0.0-0` above
+  `^999999999999999.0.0`, may exceed the input limit by one digit.)
+- `unknown` — no emptiness proof above and no candidate witness found.
   The program says so instead of claiming either way. Example:
   `>1.0.0 <1.0.1` (only prereleases lie between, and the gate excludes
   them; the bound-pair test alone cannot prove emptiness).
@@ -155,6 +169,17 @@ Deterministic JSON (sorted keys, no timestamps). Every certificate carries
   per-bound trace and the gate decision.
 - Rejection: `rule_id`, human message, `expected`, position
   (byte offset + scalar index + spans), bounded escaped excerpt.
+
+The verifier binds every structured claim back to the input: it re-reads
+each comparator's source text at its claimed span with its own reader
+(op, partial, prerelease, hyphen upper end, gate tuples must match what
+was written), checks that comparator spans cover the whole range with
+only separators inside an alternative and `||` between alternatives,
+re-derives bounds/algebra/trace, and audits `unknown` with its own
+candidate search. A certificate whose claims agree with each other but
+not with the input — a rewritten partial, a dropped comparator, a
+flipped trace — is invalid. Certificate JSON with duplicate keys is
+rejected by the CLI before verification.
 
 ## 7. Exit codes
 

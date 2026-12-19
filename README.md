@@ -14,7 +14,10 @@ And the certificate does not have to be trusted: `verify` re-derives the
 verdict with an independent implementation (its own ordering, its own
 desugaring table, interval arithmetic, per-rule witness predicates) that
 shares no parser code with the producer. Flip a verdict, move a position,
-alter a bound — verification fails.
+alter a bound, drop a comparator, rewrite a partial so the
+claims agree with each other but not with the input — verification fails,
+because the verifier re-reads each comparator's source text at its span
+and checks the spans cover the whole range.
 
 ## Run it
 
@@ -60,7 +63,8 @@ python3 -m unittest discover -s tests
 Named deviations from npm (loud rejection instead of silent guessing, each
 one a tested edge case): empty range/alternative, build metadata in a range
 comparator, `v` prefix, `^*`/`~x`, wildcard before a number (`1.x.3`),
-single `|`, commas. Full list with rationale: SPEC.md §4.
+single `|`, commas, wildcard before a number (`x.2.x`). Full list
+with rationale: SPEC.md §4.
 
 Not handled, on purpose: other range dialects (Cargo, RubyGems, Maven),
 version coercion (`1.2` → `1.2.0`), and inputs over 4096 bytes. Each is
@@ -74,14 +78,14 @@ rejected with a named rule rather than approximated.
 | Invalid cases outnumber valid, each with a named rule | `test_invalid_cases_outnumber_valid_cases`, `test_invalid_versions_rejected_with_named_rule`, `test_invalid_ranges_rejected_with_named_rule` |
 | Desugaring matches the SPEC table (`^0.0.3`, `>1.2.x`, hyphen partials…) | `test_desugaring_table_from_spec` |
 | Prerelease gate decides satisfaction, trace names it | `test_satisfaction_cases`, `test_trace_names_the_gate_decision` |
-| Algebra verdicts are witnessed; `unknown` is honest | `test_provably_empty_with_contradiction_witness`, `test_provably_non_empty_with_witness_version`, `test_unknown_is_honest_not_claimed` |
-| Tampered certificates fail verification | `TestTamperResistance` (12 cases) |
+| Algebra verdicts are witnessed; `unknown` is honest | `test_provably_empty_with_contradiction_witness`, `test_provably_non_empty_with_witness_version`, `test_unknown_is_honest_not_claimed`, `test_successor_window_is_provably_empty`, `test_less_or_greater_than_wildcard_is_empty_like_npm` |
+| Tampered certificates fail verification | `TestTamperResistance`, `TestCertificateBinding` |
 | Hostile bytes end in structured rejection, no traceback | `test_hostile_bytes_rejected_with_named_rule`, `test_json_mode_is_one_object_no_traceback` |
 | Seeded mutations never crash and always verify | `test_version_mutations`, `test_range_mutations`, `test_random_bytes` |
 | Shrinker (tests only) preserves the rule, locally minimal | `test_shrink_preserves_rule_and_is_locally_minimal` |
 | Certificates are deterministic | `test_same_input_byte_identical_certificate` |
 | Positions are byte- and scalar-exact | `test_rejection_position_is_byte_and_scalar_exact` |
-| Satisfaction agrees with the npm oracle on 1,107 pairs | `test_agrees_with_node_semver_oracle` |
+| Satisfaction agrees with the npm oracle on 2,333 pairs | `test_agrees_with_node_semver_oracle` |
 
 ## Decisions
 
