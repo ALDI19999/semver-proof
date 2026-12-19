@@ -62,8 +62,8 @@ python3 -m unittest discover -s tests
 
 Named deviations from npm (loud rejection instead of silent guessing, each
 one a tested edge case): empty range/alternative, build metadata in a range
-comparator, `v` prefix, `^*`/`~x`, wildcard before a number (`1.x.3`),
-single `|`, commas, wildcard before a number (`x.2.x`), and a `*`
+comparator, `v` prefix, `^*`/`~x`, wildcard before a number (`1.x.3`,
+`x.2.x`), single `|`, commas, and a `*`
 alternative swallowing its siblings (npm collapses `* || 1.2.3-alpha`
 to `*`; here each alternative keeps its own prerelease gate). Full list
 with rationale: SPEC.md §4.
@@ -90,6 +90,10 @@ rejected with a named rule rather than approximated.
 | Certificates are deterministic | `test_same_input_byte_identical_certificate` |
 | Positions are byte- and scalar-exact | `test_rejection_position_is_byte_and_scalar_exact` |
 | Satisfaction agrees with the npm oracle on 3,113 pairs | `test_agrees_with_node_semver_oracle` |
+| Algebra verdicts are sound against satisfaction itself (seeded corpus: every witness satisfies, no sampled version satisfies a provably-empty range) | `test_witness_satisfies_and_empty_satisfies_nothing_sampled` |
+| Resource limits are exact at the boundary (16 alternatives / 64 comparators / 32 identifiers accepted, one more rejected by name) | `test_at_the_limit_the_grammar_decides`, `test_one_past_the_limit_names_the_limit_rule` |
+| Hostile Unicode (bidi, zero-width, BOM, full-width digits, astral plane) rejected with a named rule; a tab separates comparators in ranges but is rejected in versions | `test_named_rule_and_certificate_verifies` |
+| Certificates are byte-identical under any `PYTHONHASHSEED`; trace order is part of the claim | `test_certificate_bytes_do_not_depend_on_hash_seed`, `test_reversed_trace_fails_verification` |
 
 ## Decisions
 

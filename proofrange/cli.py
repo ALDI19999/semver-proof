@@ -21,13 +21,13 @@ from .cert import (
     to_json,
     version_certificate,
 )
+from .verifier import verify
 from .version import MAX_INPUT_BYTES
 
 # A legitimate certificate is far smaller; the cap only stops a hostile
 # stream from allocating without bound. Exceeding it is reported as
 # such, never silently truncated into a parse error.
 MAX_CERTIFICATE_BYTES = 16 << 20
-from .verifier import verify
 
 USAGE = """ProofRange — proof-carrying SemVer (Precision lane)
 
