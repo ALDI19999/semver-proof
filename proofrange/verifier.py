@@ -68,12 +68,45 @@ def _ident_list_ok(idents, prerelease):
     )
 
 
+def _short(value, depth=0):
+    """Bounded repr for certificate-derived values in check details.
+
+    A hostile certificate may carry integers with thousands of digits;
+    formatting one with repr()/f-string raises ValueError past Python's
+    int->str limit, which would break verify()'s never-raises contract.
+    """
+    if isinstance(value, bool) or value is None:
+        return repr(value)
+    if isinstance(value, int):
+        if abs(value) < 10 ** 18:
+            return str(value)
+        return f"<int, ~{value.bit_length() * 3 // 10 + 1} digits>"
+    if isinstance(value, str):
+        return repr(value if len(value) <= 80 else value[:77] + "...")
+    if depth >= 3:
+        return "<...>"
+    if isinstance(value, (list, tuple)):
+        items = ", ".join(_short(item, depth + 1) for item in value[:8])
+        return f"[{items}{', ...' if len(value) > 8 else ''}]"
+    if isinstance(value, dict):
+        items = ", ".join(
+            f"{_short(key, depth + 1)}: {_short(item, depth + 1)}"
+            for key, item in list(value.items())[:8]
+        )
+        return "{" + items + ("..." if len(value) > 8 else "") + "}"
+    return f"<{type(value).__name__}>"
+
+
 class _Checks:
     def __init__(self):
         self.items = []
 
     def add(self, name, ok, detail=""):
-        self.items.append({"check": name, "ok": bool(ok), "detail": detail})
+        if not isinstance(detail, str):
+            detail = _short(detail)
+        self.items.append(
+            {"check": name, "ok": bool(ok), "detail": detail[:300]}
+        )
         return bool(ok)
 
     @property
@@ -385,7 +418,7 @@ def _check_alternatives(checks, text, alternatives):
             checks.add(
                 f"alternative_{alt_index}_comparator_source_at_span",
                 source_ok,
-                f"source {comparator.get('source')!r} at span {start}:{end}",
+                f"source {_short(comparator.get('source'))} at span {_short(start)}:{_short(end)}",
             )
             if not source_ok:
                 return None
@@ -394,15 +427,15 @@ def _check_alternatives(checks, text, alternatives):
             # boundary.
             if prev_end is None:
                 gap_ok = text[:start].strip(" \t") == ""
-                gap_detail = f"before first comparator: {text[:start]!r}"
+                gap_detail = f"before first comparator: {_short(text[:start])}"
             elif alt_index == prev_alternative:
                 gap = text[prev_end:start]
                 gap_ok = bool(gap) and gap.strip(" \t") == ""
-                gap_detail = f"between comparators: {gap!r}"
+                gap_detail = f"between comparators: {_short(gap)}"
             else:
                 gap = text[prev_end:start]
                 gap_ok = gap.strip(" \t") == "||"
-                gap_detail = f"between alternatives: {gap!r}"
+                gap_detail = f"between alternatives: {_short(gap)}"
             checks.add(
                 f"alternative_{alt_index}_comparator_coverage",
                 gap_ok and start >= (prev_end or 0),
@@ -422,10 +455,11 @@ def _check_alternatives(checks, text, alternatives):
             checks.add(
                 f"alternative_{alt_index}_comparator_claims_match_source",
                 claims_ok,
-                f"source {comparator.get('source')!r} re-read as "
-                f"{expected_claims} vs claimed op={comparator.get('op')!r} "
-                f"partial={comparator.get('partial')} "
-                f"prerelease={comparator.get('prerelease')}",
+                f"source {_short(comparator.get('source'))} re-read as "
+                f"{_short(expected_claims)} vs claimed "
+                f"op={_short(comparator.get('op'))} "
+                f"partial={_short(comparator.get('partial'))} "
+                f"prerelease={_short(comparator.get('prerelease'))}",
             )
             if not claims_ok:
                 return None
@@ -447,7 +481,7 @@ def _check_alternatives(checks, text, alternatives):
             checks.add(
                 f"alternative_{alt_index}_bounds_match_desugaring",
                 shape_ok and claimed == wanted,
-                f"claimed {claimed} vs re-derived {wanted}",
+                f"claimed {_short(claimed)} vs re-derived {_short(wanted)}",
             )
             bounds.extend(
                 {"op": op, "version": version} for op, version in expected
@@ -459,13 +493,13 @@ def _check_alternatives(checks, text, alternatives):
         checks.add(
             f"alternative_{alt_index}_gate_tuples",
             claimed_gate == gate,
-            f"claimed {claimed_gate} vs re-derived {gate}",
+            f"claimed {_short(claimed_gate)} vs re-derived {_short(gate)}",
         )
         _check_algebra(checks, alt_index, alternative, bounds, gate)
         derived.append((bounds, gate))
     trailing_ok = prev_end is not None and text[prev_end:].strip(" \t") == ""
     checks.add("range_coverage_complete", trailing_ok,
-               f"after last comparator: {text[prev_end:]!r}" if prev_end is not None else "")
+               f"after last comparator: {_short(text[prev_end:])}" if prev_end is not None else "")
     checks.add("comparators_within_limit", total_comparators <= 64,
                f"{total_comparators} comparators")
     return derived
@@ -651,12 +685,12 @@ def _check_algebra(checks, index, alternative, bounds, gate):
             "upper_bound"
         ) == _bound_text(successor_pair[1])
         checks.add(f"alternative_{index}_algebra_empty_witness",
-                   pair_ok or minimum_ok or successor_ok, f"witness {witness}")
+                   pair_ok or minimum_ok or successor_ok, f"witness {_short(witness)}")
     elif verdict == "provably_non_empty":
         version = _parse_witness_version(witness.get("version"))
         ok = version is not None and _satisfies_bounds(version, bounds, gate)
         checks.add(f"alternative_{index}_algebra_witness_satisfies", ok,
-                   f"witness {witness.get('version')!r}")
+                   f"witness {_short(witness.get('version'))}")
         checks.add(f"alternative_{index}_algebra_no_contradiction",
                    contradiction is None and minimum_empty is None)
     elif verdict == "unknown":
@@ -670,7 +704,7 @@ def _check_algebra(checks, index, alternative, bounds, gate):
         )
     else:
         checks.add(f"alternative_{index}_algebra_verdict_known", False,
-                   f"verdict {verdict!r}")
+                   f"verdict {_short(verdict)}")
 
 
 def _check_version_claim(checks, text, claim):
@@ -684,8 +718,9 @@ def _check_version_claim(checks, text, claim):
         and _ident_list_ok(claim.get("build"), prerelease=False)
     )
     checks.add("version_claim_types", types_ok,
-               f"major={claim.get('major')!r} minor={claim.get('minor')!r} "
-               f"patch={claim.get('patch')!r}")
+               f"major={_short(claim.get('major'))} "
+               f"minor={_short(claim.get('minor'))} "
+               f"patch={_short(claim.get('patch'))}")
     if not types_ok:
         return
     rebuilt = _canonical(
@@ -693,7 +728,7 @@ def _check_version_claim(checks, text, claim):
         claim["prerelease"], claim["build"],
     )
     checks.add("version_reconstruction_equals_input", rebuilt == text,
-               f"{rebuilt!r} vs input {text!r}")
+               f"{_short(rebuilt)} vs input {_short(text)}")
     checks.add("version_canonical_field", claim.get("canonical") == rebuilt)
 
 
@@ -798,7 +833,7 @@ def _rule_witness(rule, data, text, start, end):
 def _check_rejection(checks, data, cert):
     text = _text_of(data)
     rule = cert.get("rule_id")
-    checks.add("rule_id_known", rule in _KNOWN_RULES, f"rule {rule!r}")
+    checks.add("rule_id_known", rule in _KNOWN_RULES, f"rule {_short(rule)}")
     position = cert.get("position")
     if not isinstance(position, dict):
         position = {}
@@ -807,7 +842,7 @@ def _check_rejection(checks, data, cert):
         _is_int(start) and _is_int(end)
         and 0 <= start <= end <= len(text)
     )
-    checks.add("position_shape", shape_ok, f"span {start}:{end} of {len(text)}")
+    checks.add("position_shape", shape_ok, f"span {_short(start)}:{_short(end)} of {len(text)}")
     if not shape_ok:
         return
     byte_start = len(text[:start].encode("utf-8"))
@@ -816,7 +851,8 @@ def _check_rejection(checks, data, cert):
         "position_byte_scalar_consistent",
         position.get("byte_offset") == byte_start
         and position.get("byte_end") == byte_end,
-        f"claimed {position.get('byte_offset')}:{position.get('byte_end')} "
+        f"claimed {_short(position.get('byte_offset'))}:"
+        f"{_short(position.get('byte_end'))} "
         f"vs recomputed {byte_start}:{byte_end}",
     )
     # The excerpt is derived from the input at the claimed span; a
@@ -831,7 +867,7 @@ def _check_rejection(checks, data, cert):
     checks.add(
         "excerpt_matches_input_at_span",
         cert.get("excerpt") == _excerpt(basis, start, end),
-        f"claimed excerpt {cert.get('excerpt')!r}",
+        f"claimed excerpt {_short(cert.get('excerpt'))}",
     )
     checks.add(
         "message_and_expected_present",
@@ -842,7 +878,7 @@ def _check_rejection(checks, data, cert):
         checks.add(
             "rule_witness_at_position",
             _rule_witness(rule, data, text, start, end),
-            f"rule {rule} at {start}:{end} span {text[start:end]!r}",
+            f"rule {_short(rule)} at {_short(start)}:{_short(end)} span {_short(text[start:end])}",
         )
 
 
@@ -883,23 +919,86 @@ def _expected_trace(version, derived):
     return traces
 
 
+_SCHEMAS = {
+    ("version", "accepted"): {
+        "cert_version", "kind", "input_sha256", "verdict", "version",
+        "rules_fired",
+    },
+    ("version", "rejected"): {
+        "cert_version", "kind", "input_sha256", "verdict", "rule_id",
+        "message", "expected", "position", "excerpt",
+    },
+    ("range", "accepted"): {
+        "cert_version", "kind", "input_sha256", "verdict", "alternatives",
+    },
+    ("range", "rejected"): {
+        "cert_version", "kind", "input_sha256", "verdict", "rule_id",
+        "message", "expected", "position", "excerpt",
+    },
+    ("satisfies", "satisfies"): {
+        "cert_version", "kind", "input_sha256", "verdict", "version",
+        "alternatives", "trace",
+    },
+    ("satisfies", "does_not_satisfy"): {
+        "cert_version", "kind", "input_sha256", "verdict", "version",
+        "alternatives", "trace",
+    },
+    ("satisfies", "rejected"): {
+        "cert_version", "kind", "input_sha256", "verdict", "rejected_part",
+        "version_certificate",
+    },
+    ("satisfies", "rejected_range"): {
+        "cert_version", "kind", "input_sha256", "verdict", "rejected_part",
+        "range_certificate",
+    },
+}
+
+
+def _schema_ok(kind, cert):
+    """Exact v1 top-level key set: extra or missing fields are tampering."""
+    verdict = cert.get("verdict")
+    if kind == "satisfies" and verdict == "rejected":
+        key = ("satisfies", "rejected_range"
+               if cert.get("rejected_part") == "range" else "rejected")
+    else:
+        key = (kind, verdict)
+    expected = _SCHEMAS.get(key)
+    return expected is not None and set(cert) == expected
+
+
 def verify(kind, inputs, cert):
     """kind: version|range|satisfies. inputs: list of raw bytes (1 or 2).
     Returns {valid, checks:[...]}. Never raises on a malformed
     certificate: malformed is simply invalid."""
+    try:
+        return _verify(kind, inputs, cert)
+    except Exception as err:  # hostile certificate: invalid, not a crash
+        return {
+            "valid": False,
+            "checks": [{
+                "check": "certificate_well_formed",
+                "ok": False,
+                "detail": f"malformed certificate ({type(err).__name__})",
+            }],
+        }
+
+
+def _verify(kind, inputs, cert):
     checks = _Checks()
     if not isinstance(cert, dict):
         checks.add("certificate_is_object", False)
         return {"valid": False, "checks": checks.items}
     checks.add("cert_version", cert.get("cert_version") == 1)
     checks.add("kind_matches", cert.get("kind") == kind,
-               f"claimed {cert.get('kind')!r}")
+               f"claimed {_short(cert.get('kind'))}")
     if kind == "satisfies":
         combined = inputs[0] + b"\n" + inputs[1]
         checks.add("input_hash", cert.get("input_sha256") == _sha(combined))
     else:
         checks.add("input_hash", cert.get("input_sha256") == _sha(inputs[0]))
     verdict = cert.get("verdict")
+    checks.add("schema_exact_keys", _schema_ok(kind, cert),
+               f"keys {_short(sorted(cert))}")
 
     if verdict == "rejected" and kind in ("version", "range"):
         _check_rejection(checks, inputs[0], cert)
@@ -928,6 +1027,8 @@ def verify(kind, inputs, cert):
                        and sub.get("verdict") == "rejected")
             checks.add("sub_certificate_hash",
                        sub.get("input_sha256") == _sha(sub_input))
+            checks.add("sub_certificate_schema_exact_keys",
+                       _schema_ok(part, sub))
             _check_rejection(checks, sub_input, sub)
         else:
             checks.add("sub_certificate_present", False)
@@ -954,5 +1055,5 @@ def verify(kind, inputs, cert):
                 "trace must match the re-derived per-bound evaluation",
             )
     else:
-        checks.add("verdict_known_for_kind", False, f"verdict {verdict!r}")
+        checks.add("verdict_known_for_kind", False, f"verdict {_short(verdict)}")
     return {"valid": checks.valid, "checks": checks.items}
