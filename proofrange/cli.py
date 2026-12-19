@@ -136,8 +136,19 @@ def main(argv=None) -> int:
                 print(USAGE, file=sys.stderr)
                 return 2
             raw = sys.stdin.buffer.read(1 << 20)
+
+            def no_duplicate_keys(pairs):
+                obj = {}
+                for key, value in pairs:
+                    if key in obj:
+                        raise ValueError(f"duplicate key {key!r}")
+                    obj[key] = value
+                return obj
+
             try:
-                cert = json.loads(raw.decode("utf-8"))
+                cert = json.loads(
+                    raw.decode("utf-8"), object_pairs_hook=no_duplicate_keys
+                )
             except (ValueError, UnicodeDecodeError):
                 result = {
                     "valid": False,

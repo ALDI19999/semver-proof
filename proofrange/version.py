@@ -271,6 +271,17 @@ def _read_identifiers(scan: _Scanner, kind: str) -> tuple:
                     start,
                     start + 1,
                 )
+            if char and char not in ".+":
+                # A non-empty identifier in a foreign alphabet (e.g. a
+                # Greek or full-width character) is not "empty": name
+                # the actual offending character.
+                scan.fail(
+                    "invalid_character",
+                    f"unexpected character {char!r} in {kind} identifier",
+                    f"a {kind} identifier [0-9A-Za-z-]",
+                    start,
+                    start + 1,
+                )
             scan.fail(
                 f"empty_{kind}_identifier",
                 f"{kind} identifier is empty",

@@ -156,6 +156,35 @@ class Alternative:
                         "the strongest upper bound allows",
                     },
                 }
+        for bound in self.bounds:
+            if bound.op == "<" and bound.version == Version(0, 0, 0, ("0",)):
+                # 0.0.0-0 is the lowest version that exists (numeric
+                # prerelease identifiers rank below alphanumeric ones),
+                # so nothing can lie strictly below it.
+                return {
+                    "verdict": "provably_empty",
+                    "witness": {
+                        "upper_bound": bound.text(),
+                        "reason": "0.0.0-0 is the minimum version; "
+                        "nothing satisfies a strict bound below it",
+                    },
+                }
+        if (
+            lower is not None
+            and upper is not None
+            and lower.op == ">"
+            and upper.op == "<"
+            and upper.version == _successor(lower.version)
+        ):
+            return {
+                "verdict": "provably_empty",
+                "witness": {
+                    "lower_bound": lower.text(),
+                    "upper_bound": upper.text(),
+                    "reason": "the upper bound is the immediate successor "
+                    "of the lower bound; no version lies strictly between",
+                },
+            }
         for candidate in self._candidates(lower, upper):
             satisfied, _ = self.evaluate(candidate)
             if satisfied:
@@ -172,9 +201,8 @@ class Alternative:
         }
 
     def _candidates(self, lower, upper):
-        seeds = [Version(0, 0, 0), Version(1, 0, 0)]
-        for bound in self.bounds:
-            seeds.append(bound.version)
+        seeds = [bound.version for bound in self.bounds]
+        seeds += [Version(0, 0, 0), Version(1, 0, 0)]
         seen = set()
         for seed in seeds:
             variants = [
@@ -194,6 +222,8 @@ class Alternative:
                     )
                 )
             for variant in variants:
+                if max(variant.major, variant.minor, variant.patch) > 10**15 - 1:
+                    continue  # witness must be a version this tool accepts
                 key = variant.canonical()
                 if key not in seen:
                     seen.add(key)
@@ -399,10 +429,28 @@ def _next(partial):
     return Version(major, minor + 1, 0, ("0",))
 
 
+def _successor(version):
+    """Immediate next version: 1.0.0 -> 1.0.1-0, 1.0.0-alpha -> 1.0.0-alpha.0.
+
+    A prerelease list extended by the smallest identifier (numeric 0)
+    is the least version above it; a release's successor is the lowest
+    prerelease of the next patch.
+    """
+    if version.prerelease:
+        return Version(
+            version.major, version.minor, version.patch,
+            version.prerelease + ("0",),
+        )
+    return Version(version.major, version.minor, version.patch + 1, ("0",))
+
+
 def desugar(op, partial, prerelease):
     """(kind, bounds) for one written comparator. Pure; verifier re-derives."""
     major, minor, patch = partial
     if major is None:
+        # npm: '<*' and '>*' are the empty range '<0.0.0-0', not '*'.
+        if op in ("<", ">"):
+            return "any", [Bound("<", Version(0, 0, 0, ("0",)))]
         return "any", [Bound(">=", Version(0, 0, 0))]
     full = minor is not None and patch is not None
     base = _filled(partial, prerelease)
@@ -468,16 +516,12 @@ def _make_comparator(text, start, end, op, partial_start):
 def _make_hyphen(text, low_start, low_end, high_start, high_end):
     low_partial, low_pre = _parse_partial(text, low_start, low_end)
     high_partial, high_pre = _parse_partial(text, high_start, high_end)
-    if low_partial[0] is None or high_partial[0] is None:
-        _fail(
-            "wildcard_in_hyphen_range",
-            "hyphen range endpoints need a numeric major",
-            "numeric hyphen endpoints",
-            low_start,
-            high_end,
-        )
+    # npm allows wildcard endpoints: '* - 2.0.0' is '<=2.0.0' (with the
+    # universal >=0.0.0 floor written out), '1.0.0 - *' is '>=1.0.0'.
     bounds = [Bound(">=", _filled(low_partial, low_pre))]
-    if high_partial[1] is not None and high_partial[2] is not None:
+    if high_partial[0] is None:
+        pass  # no upper bound
+    elif high_partial[1] is not None and high_partial[2] is not None:
         bounds.append(Bound("<=", _filled(high_partial, high_pre)))
     else:
         bounds.append(Bound("<", _next(high_partial)))
@@ -485,7 +529,9 @@ def _make_hyphen(text, low_start, low_end, high_start, high_end):
     if low_pre:
         gate.append([low_partial[0], low_partial[1], low_partial[2]])
     if high_pre:
-        gate.append([high_partial[0], high_partial[1], high_partial[2]])
+        upper_tuple = [high_partial[0], high_partial[1], high_partial[2]]
+        if upper_tuple not in gate:
+            gate.append(upper_tuple)
     return Comparator(
         source=text[low_start:high_end],
         scalar_start=low_start,
@@ -544,6 +590,14 @@ def _parse_alternative(text, start, end):
             index + 2 < len(tokens)
             and text[tokens[index + 1][0] : tokens[index + 1][1]] == "-"
         ):
+            if comparators or index + 3 != len(tokens):
+                _fail(
+                    "hyphen_not_alone",
+                    "a hyphen range must be the whole alternative",
+                    "partial - partial on its own, or comparators without '-'",
+                    tokens[0][0],
+                    tokens[-1][1],
+                )
             high_start, high_end = tokens[index + 2]
             comparators.append(
                 _make_hyphen(text, tok_start, tok_end, high_start, high_end)
