@@ -760,9 +760,11 @@ def _check_version_claim(checks, text, claim):
 
 def _excerpt(text, start, end):
     lo = max(0, start - 16)
-    hi = min(len(text), max(end, start + 1) + 16)
+    hi = min(len(text), max(min(end, start + 16), start + 1) + 16)
     return "".join(
-        char if 0x20 <= ord(char) < 0x7F else f"\\u{ord(char):04x}"
+        char if 0x20 <= ord(char) < 0x7F
+        else f"\\u{ord(char):04x}" if ord(char) <= 0xFFFF
+        else f"\\U{ord(char):08x}"
         for char in text[lo:hi]
     )
 
@@ -777,8 +779,7 @@ def _rule_witness(rule, data, text, start, end):
             data.decode("utf-8")
             return False
         except UnicodeDecodeError as err:
-            byte_at = len(text[:start].encode("utf-8", "replace"))
-            return abs(byte_at - err.start) <= 3
+            return len(data[:err.start].decode("utf-8")) == start
     if rule == "bom_not_allowed":
         return text.startswith("\ufeff") and start == 0
     if rule == "bidi_control_character":
@@ -871,11 +872,22 @@ def _check_rejection(checks, data, cert):
     checks.add("position_shape", shape_ok, f"span {_short(start)}:{_short(end)} of {len(text)}")
     if not shape_ok:
         return
-    byte_start = len(text[:start].encode("utf-8"))
-    byte_end = byte_start + len(text[start:end].encode("utf-8"))
+    if rule == "invalid_utf8":
+        # The byte span is the raw bad bytes, re-derived from the decode
+        # error itself; the replacement character's 3 bytes are not it.
+        try:
+            data.decode("utf-8")
+            byte_start = byte_end = -1
+        except UnicodeDecodeError as err:
+            byte_start, byte_end = err.start, min(err.end, len(data))
+    else:
+        byte_start = len(text[:start].encode("utf-8"))
+        byte_end = byte_start + len(text[start:end].encode("utf-8"))
     checks.add(
         "position_byte_scalar_consistent",
-        position.get("byte_offset") == byte_start
+        _is_int(position.get("byte_offset"))
+        and position.get("byte_offset") == byte_start
+        and _is_int(position.get("byte_end"))
         and position.get("byte_end") == byte_end,
         f"claimed {_short(position.get('byte_offset'))}:"
         f"{_short(position.get('byte_end'))} "

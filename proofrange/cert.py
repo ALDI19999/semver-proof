@@ -7,7 +7,15 @@ import hashlib
 import json
 
 from .ranges import parse_range
-from .version import Rejection, excerpt, gate_bytes, parse_version, position_dict
+from .version import (
+    MAX_INPUT_BYTES,
+    Rejection,
+    excerpt,
+    gate_bytes,
+    parse_version,
+    position_dict,
+    too_large_rejection,
+)
 
 CERT_VERSION = 1
 
@@ -16,7 +24,34 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def streamed_certificate(kind, prefix: bytes, total: int, digest: str) -> dict:
+    """Certificate for a streamed input: only a bounded prefix was kept,
+    but total/digest describe the whole stream (never a truncation).
+    Within the gate the prefix is the whole input."""
+    if total <= MAX_INPUT_BYTES:
+        return (version_certificate(prefix) if kind == "version"
+                else range_certificate(prefix))
+    text = prefix[:MAX_INPUT_BYTES].decode("utf-8", "replace")
+    rejection = too_large_rejection(prefix, total)
+    return {
+        "cert_version": CERT_VERSION,
+        "kind": kind,
+        "input_sha256": digest,
+        "verdict": "rejected",
+        "rule_id": rejection.rule_id,
+        "message": rejection.message,
+        "expected": rejection.expected,
+        "position": position_dict(
+            text, rejection.scalar_start, rejection.scalar_end),
+        "excerpt": excerpt(text, rejection.scalar_start, rejection.scalar_end),
+    }
+
+
 def _rejection_cert(kind, data, text, rejection: Rejection):
+    position = position_dict(text, rejection.scalar_start, rejection.scalar_end)
+    if rejection.byte_start is not None:
+        position["byte_offset"] = rejection.byte_start
+        position["byte_end"] = rejection.byte_end
     return {
         "cert_version": CERT_VERSION,
         "kind": kind,
@@ -25,9 +60,7 @@ def _rejection_cert(kind, data, text, rejection: Rejection):
         "rule_id": rejection.rule_id,
         "message": rejection.message,
         "expected": rejection.expected,
-        "position": position_dict(
-            text, rejection.scalar_start, rejection.scalar_end
-        ),
+        "position": position,
         "excerpt": excerpt(text, rejection.scalar_start, rejection.scalar_end),
     }
 

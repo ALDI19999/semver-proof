@@ -10,15 +10,23 @@ for the named edge cases).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 
 from .cert import (
     range_certificate,
     satisfies_certificate,
+    streamed_certificate,
     to_json,
     version_certificate,
 )
+from .version import MAX_INPUT_BYTES
+
+# A legitimate certificate is far smaller; the cap only stops a hostile
+# stream from allocating without bound. Exceeding it is reported as
+# such, never silently truncated into a parse error.
+MAX_CERTIFICATE_BYTES = 16 << 20
 from .verifier import verify
 
 USAGE = """ProofRange — proof-carrying SemVer (Precision lane)
@@ -97,10 +105,43 @@ def _emit(cert, as_json):
     return 0 if cert["verdict"] in ("accepted", "satisfies") else 1
 
 
+def _read_streamed_input():
+    """Hash/count the whole stdin stream, keep only a bounded prefix."""
+    digest = hashlib.sha256()
+    prefix = bytearray()
+    total = 0
+    while True:
+        chunk = sys.stdin.buffer.read(65536)
+        if not chunk:
+            break
+        digest.update(chunk)
+        total += len(chunk)
+        if len(prefix) < MAX_INPUT_BYTES:
+            prefix += chunk[: MAX_INPUT_BYTES - len(prefix)]
+    return bytes(prefix), total, digest.hexdigest()
+
+
+def _read_certificate_bytes():
+    """Read stdin up to the certificate cap; None if it exceeds it."""
+    raw = bytearray()
+    while True:
+        chunk = sys.stdin.buffer.read(65536)
+        if not chunk:
+            return bytes(raw)
+        raw += chunk
+        if len(raw) > MAX_CERTIFICATE_BYTES:
+            return None
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    as_json = "--json" in argv
-    argv = [arg for arg in argv if arg != "--json"]
+    if "--" in argv:  # everything after -- is literal input, even --json
+        cut = argv.index("--")
+        head, tail = argv[:cut], argv[cut + 1:]
+    else:
+        head, tail = argv, []
+    as_json = "--json" in head
+    argv = [arg for arg in head if arg != "--json"] + tail
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(USAGE)
         return 0 if argv else 2
@@ -108,17 +149,18 @@ def main(argv=None) -> int:
     try:
         if command in ("version", "range"):
             if args == ["--stdin"]:
-                data = sys.stdin.buffer.read(65536)
+                prefix, total, digest = _read_streamed_input()
+                cert = streamed_certificate(command, prefix, total, digest)
             elif len(args) == 1:
                 data = _bytes_of(args[0])
+                cert = (
+                    version_certificate(data)
+                    if command == "version"
+                    else range_certificate(data)
+                )
             else:
                 print(USAGE, file=sys.stderr)
                 return 2
-            cert = (
-                version_certificate(data)
-                if command == "version"
-                else range_certificate(data)
-            )
             return _emit(cert, as_json)
         if command == "satisfies":
             if len(args) != 2:
@@ -135,7 +177,19 @@ def main(argv=None) -> int:
             if len(inputs) != (2 if kind == "satisfies" else 1):
                 print(USAGE, file=sys.stderr)
                 return 2
-            raw = sys.stdin.buffer.read(1 << 20)
+            raw = _read_certificate_bytes()
+            if raw is None:
+                result = {
+                    "valid": False,
+                    "checks": [{
+                        "check": "certificate_size",
+                        "ok": False,
+                        "detail": f"certificate exceeds {MAX_CERTIFICATE_BYTES} bytes",
+                    }],
+                }
+                print(json.dumps(result, sort_keys=True) if as_json
+                      else "INVALID certificate: too large")
+                return 1
 
             def no_duplicate_keys(pairs):
                 obj = {}
@@ -145,11 +199,16 @@ def main(argv=None) -> int:
                     obj[key] = value
                 return obj
 
+            def no_non_json_constants(name):
+                raise ValueError(f"non-JSON constant {name}")
+
             try:
                 cert = json.loads(
-                    raw.decode("utf-8"), object_pairs_hook=no_duplicate_keys
+                    raw.decode("utf-8"),
+                    object_pairs_hook=no_duplicate_keys,
+                    parse_constant=no_non_json_constants,
                 )
-            except (ValueError, UnicodeDecodeError):
+            except (ValueError, UnicodeDecodeError, RecursionError):
                 result = {
                     "valid": False,
                     "checks": [

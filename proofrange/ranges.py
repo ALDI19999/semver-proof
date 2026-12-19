@@ -365,7 +365,9 @@ def _parse_prerelease(text, pre_text, pre_start):
                 "prerelease identifier is empty",
                 "a non-empty prerelease identifier [0-9A-Za-z-]",
                 ident_start,
-                ident_start + 1,
+                # At end of input there is no following character to
+                # point at: the span is empty, never past the input.
+                min(ident_start + 1, len(text)),
             )
         bad = [char for char in ident if not (char.isascii() and (char.isalnum() or char == "-"))]
         if bad:

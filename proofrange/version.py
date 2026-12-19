@@ -26,13 +26,24 @@ _ZERO_WIDTH = frozenset((0x200B, 0x200C, 0x200D))
 class Rejection(Exception):
     """A structured refusal: rule id, message, expected, exact span."""
 
-    def __init__(self, rule_id, message, expected, scalar_start, scalar_end=None):
+    def __init__(self, rule_id, message, expected, scalar_start, scalar_end=None,
+                 byte_start=None, byte_end=None):
+        # Human text is bounded at this single door: a message may
+        # interpolate the offending token, and a hostile token can be
+        # thousands of characters. Certificates promise <=512 chars.
+        message = message if len(message) <= 512 else message[:509] + "..."
+        expected = expected if len(expected) <= 512 else expected[:509] + "..."
         super().__init__(message)
         self.rule_id = rule_id
         self.message = message
         self.expected = expected
         self.scalar_start = scalar_start
         self.scalar_end = scalar_start if scalar_end is None else scalar_end
+        # Set only when the byte span cannot be derived from decoded
+        # text (invalid UTF-8: the replacement character is 3 bytes,
+        # the bad raw bytes may be 1). The span is the raw bad bytes.
+        self.byte_start = byte_start
+        self.byte_end = byte_end
 
 
 @dataclass(frozen=True)
@@ -93,20 +104,30 @@ def compare(a: Version, b: Version) -> int:
     return -1 if len(a.prerelease) < len(b.prerelease) else 1
 
 
+def too_large_rejection(prefix: bytes, total: int) -> Rejection:
+    """The input_too_large rejection from a bounded prefix + true total.
+
+    Lets a streaming caller hash/count an unbounded stream while keeping
+    only the first MAX_INPUT_BYTES bytes, and still issue a certificate
+    whose count (and, via the caller, hash) describes the whole input.
+    """
+    prefix = prefix[:MAX_INPUT_BYTES]
+    try:
+        scalar = len(prefix.decode("utf-8"))
+    except UnicodeDecodeError as err:
+        scalar = len(prefix[: err.start].decode("utf-8", "ignore"))
+    return Rejection(
+        "input_too_large",
+        f"input is {total} bytes; the limit is {MAX_INPUT_BYTES}",
+        f"at most {MAX_INPUT_BYTES} bytes",
+        scalar,
+    )
+
+
 def gate_bytes(data: bytes) -> str:
     """Bytes -> str, or a Rejection. The only door hostile input walks through."""
     if len(data) > MAX_INPUT_BYTES:
-        prefix = data[:MAX_INPUT_BYTES]
-        try:
-            scalar = len(prefix.decode("utf-8"))
-        except UnicodeDecodeError as err:
-            scalar = len(prefix[: err.start].decode("utf-8", "ignore"))
-        raise Rejection(
-            "input_too_large",
-            f"input is {len(data)} bytes; the limit is {MAX_INPUT_BYTES}",
-            f"at most {MAX_INPUT_BYTES} bytes",
-            scalar,
-        )
+        raise too_large_rejection(data, len(data))
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError as err:
@@ -117,6 +138,8 @@ def gate_bytes(data: bytes) -> str:
             "strict UTF-8",
             scalar,
             scalar + 1,
+            byte_start=err.start,
+            byte_end=min(err.end, len(data)),
         ) from None
     gate_text(text)
     return text
@@ -175,10 +198,15 @@ def position_dict(text: str, scalar_start: int, scalar_end: int) -> dict:
 def excerpt(text: str, scalar_start: int, scalar_end: int) -> str:
     """Bounded, escaped window around the offending span."""
     lo = max(0, scalar_start - 16)
-    hi = min(len(text), max(scalar_end, scalar_start + 1) + 16)
+    # Bounded however long the offending span is: at most 16 scalars of
+    # context, 16 of span, 16 after (<=288 chars once escaped).
+    hi = min(len(text), max(min(scalar_end, scalar_start + 16),
+                            scalar_start + 1) + 16)
     window = text[lo:hi]
     return "".join(
-        char if 0x20 <= ord(char) < 0x7F else f"\\u{ord(char):04x}"
+        char if 0x20 <= ord(char) < 0x7F
+        else f"\\u{ord(char):04x}" if ord(char) <= 0xFFFF
+        else f"\\U{ord(char):08x}"
         for char in window
     )
 

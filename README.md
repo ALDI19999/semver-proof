@@ -63,7 +63,9 @@ python3 -m unittest discover -s tests
 Named deviations from npm (loud rejection instead of silent guessing, each
 one a tested edge case): empty range/alternative, build metadata in a range
 comparator, `v` prefix, `^*`/`~x`, wildcard before a number (`1.x.3`),
-single `|`, commas, wildcard before a number (`x.2.x`). Full list
+single `|`, commas, wildcard before a number (`x.2.x`), and a `*`
+alternative swallowing its siblings (npm collapses `* || 1.2.3-alpha`
+to `*`; here each alternative keeps its own prerelease gate). Full list
 with rationale: SPEC.md §4.
 
 Not handled, on purpose: other range dialects (Cargo, RubyGems, Maven),
@@ -82,6 +84,7 @@ rejected with a named rule rather than approximated.
 | Tampered certificates fail verification | `TestTamperResistance`, `TestCertificateBinding` |
 | Hostile certificates (5001-digit integers, extra/missing fields at any nesting level, JSON true/1.0 type confusion) are invalid, never a crash | `HugeIntegerCertificateTest`, `ExtraFieldCertificateTest`, `NestedExtraFieldCertificateTest`, `StrictJsonTypeCertificateTest` |
 | Hostile bytes end in structured rejection, no traceback | `test_hostile_bytes_rejected_with_named_rule`, `test_json_mode_is_one_object_no_traceback` |
+| Producer's own certificate always verifies, even for a 4096-char offending token or a trailing-dot prerelease; stdin is hashed/counted whole, never truncated | `test_trailing_dot_prerelease_span_stays_inside_input`, `test_long_offending_token_message_and_excerpt_bounded`, `test_oversize_stdin_hash_and_count_describe_whole_stream` |
 | Seeded mutations never crash and always verify | `test_version_mutations`, `test_range_mutations`, `test_random_bytes` |
 | Shrinker (tests only) preserves the rule, locally minimal | `test_shrink_preserves_rule_and_is_locally_minimal` |
 | Certificates are deterministic | `test_same_input_byte_identical_certificate` |

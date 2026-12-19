@@ -29,7 +29,7 @@ a test-suite tool only, with fixed seeds), so hostile input fails fast.
 
 - Input is bytes. Maximum **4096 bytes**; longer input is rejected
   (`input_too_large`) at byte 4096 without decoding the rest.
-- Bytes must be strict UTF-8 (`invalid_utf8`, position = first bad byte).
+- Bytes must be strict UTF-8 (`invalid_utf8`; the byte span is exactly the raw bad bytes, the scalar span the one replacement position).
 - A leading U+FEFF byte-order mark is rejected (`bom_not_allowed`); U+FEFF
   anywhere else is `zero_width_character`.
 - Control characters (U+0000–U+001F, U+007F) are rejected
@@ -40,7 +40,11 @@ a test-suite tool only, with fixed seeds), so hostile input fails fast.
   rejected (`zero_width_character`). Full-width digits and other non-ASCII
   are not normalised: they fail the grammar at their exact position.
 - Positions in certificates are **both** a UTF-8 byte offset and a Unicode
-  scalar index, with spans in both units. Excerpts are bounded and escaped.
+  scalar index, with spans in both units (a span never runs past the end
+  of the input). Excerpts are bounded (at most 48 scalars: 16 of context,
+  16 of span, 16 after) and escaped, however long the offending span is;
+  rejection `message`/`expected` are at most 512 characters, however long
+  the offending token is. The producer's own certificate always verifies.
 
 ## 3. Version grammar (SemVer 2.0.0, strict)
 
@@ -129,6 +133,10 @@ Named deviations from npm (each is a tested edge case, not a bug):
   (`wildcard_before_number`); npm silently reads `x.2.x` as `*`.
 - A single `|` is rejected (`single_pipe`); commas are rejected
   (`invalid_character`). Only `||` separates alternatives.
+- A `*` alternative does not swallow its siblings: npm collapses
+  `* || 1.2.3-alpha` to `*`, silently losing the prerelease alternative
+  (so npm rejects `1.2.3-alpha` there); here each alternative keeps its
+  own prerelease gate, so it satisfies. Loud beats silent.
 - An operator may be separated from its partial by spaces (`>= 1.2.3`),
   as in npm. A hyphen range requires spaces on both sides of `-`;
   `1.2.3-2.3.4` is one exact version with prerelease `2.3.4`. A hyphen
@@ -193,4 +201,11 @@ a crash.
 
 `0` accepted / satisfies / certificate valid · `1` rejected / does not
 satisfy / certificate invalid · `2` usage error. JSON mode (`--json`)
-prints exactly one JSON object on stdout and nothing else.
+prints exactly one JSON object on stdout and nothing else. `--` ends
+flag parsing, so flag-like input (`version -- --json`) reaches the gate.
+`--stdin` streams: the whole stream is hashed and counted while only a
+bounded prefix is kept, so an oversize certificate's `input_sha256` and
+byte count describe the entire input, never a silent truncation.
+`verify` reads at most 16 MiB of certificate JSON and reports exceeding
+it as such; duplicate keys, non-JSON constants (`NaN`, `Infinity`), and
+absurd nesting are an invalid certificate, not a crash.
