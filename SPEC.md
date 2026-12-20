@@ -202,7 +202,10 @@ a crash.
 `0` accepted / satisfies / certificate valid · `1` rejected / does not
 satisfy / certificate invalid · `2` usage error. JSON mode (`--json`)
 prints exactly one JSON object on stdout and nothing else, usage errors
-included. A closed stdout (broken pipe) exits `1` with no traceback.
+included. Output is written as UTF-8 bytes regardless of the locale
+encoding, so an ASCII terminal cannot turn a named rejection (or a
+VALID certificate, or `--help`) into an encoding error. A closed stdout
+(broken pipe) exits `1` with no traceback.
 Command-line arguments are raw bytes: undecodable argv reaches the gate
 exactly as typed, so hashes and byte positions describe the real input.
 `--` ends

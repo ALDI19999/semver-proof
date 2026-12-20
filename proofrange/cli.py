@@ -11,6 +11,7 @@ for the named edge cases).
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import sys
@@ -56,17 +57,41 @@ def _bytes_of(argument: str) -> bytes:
         return argument.encode("utf-8", "surrogatepass")
 
 
+def _print(text="", file=None):
+    """Write one line as UTF-8 bytes, whatever the locale encoding is.
+
+    The human rendering contains non-ASCII on purpose (the offending
+    character, an em dash in usage/verify details). Letting an ASCII
+    stdout decide turned a named rejection into internal_error, a
+    VALID certificate into exit 1, and --help into exit 1. Writing
+    bytes keeps the structured result and the exit code intact;
+    BrokenPipeError still propagates to the handler in main().
+    """
+    stream = sys.stdout if file is None else file
+    buffer = getattr(stream, "buffer", None)
+    if buffer is not None:
+        buffer.write(text.encode("utf-8", "backslashreplace") + b"\n")
+        buffer.flush()
+        return
+    try:
+        print(text, file=stream, flush=True)
+    except UnicodeEncodeError:
+        encoding = getattr(stream, "encoding", None) or "utf-8"
+        print(text.encode(encoding, "backslashreplace").decode(encoding),
+              file=stream, flush=True)
+
+
 def _usage(as_json, code, to_stdout=False):
     """Usage text, or in --json mode exactly one JSON object (SPEC s7)."""
     if as_json:
         payload = {"usage": USAGE}
         if code:
             payload["error"] = "usage"
-        print(json.dumps(payload, sort_keys=True), flush=True)
+        _print(json.dumps(payload, sort_keys=True))
     elif code and not to_stdout:
-        print(USAGE, file=sys.stderr, flush=True)
+        _print(USAGE, file=sys.stderr)
     else:
-        print(USAGE, flush=True)
+        _print(USAGE)
     return code
 
 
@@ -131,8 +156,20 @@ def _human(cert: dict) -> str:
 
 
 def _emit(cert, as_json):
-    print(to_json(cert) if as_json else _human(cert), flush=True)
+    _print(to_json(cert) if as_json else _human(cert))
     return 0 if cert["verdict"] in ("accepted", "satisfies") else 1
+
+
+def _stdin_buffer():
+    """Binary stdin, or an empty stream when fd 0 was closed at exec
+    (sys.stdin is None then). A closed stdin is empty input with a
+    named rejection, never an internal_error."""
+    if sys.stdin is None:
+        return io.BytesIO(b"")
+    buffer = getattr(sys.stdin, "buffer", None)
+    if buffer is not None:
+        return buffer
+    return io.BytesIO(sys.stdin.read().encode("utf-8", "surrogateescape"))
 
 
 def _read_streamed_input():
@@ -140,8 +177,9 @@ def _read_streamed_input():
     digest = hashlib.sha256()
     prefix = bytearray()
     total = 0
+    stream = _stdin_buffer()
     while True:
-        chunk = sys.stdin.buffer.read(65536)
+        chunk = stream.read(65536)
         if not chunk:
             break
         digest.update(chunk)
@@ -154,8 +192,9 @@ def _read_streamed_input():
 def _read_certificate_bytes():
     """Read stdin up to the certificate cap; None if it exceeds it."""
     raw = bytearray()
+    stream = _stdin_buffer()
     while True:
-        chunk = sys.stdin.buffer.read(65536)
+        chunk = stream.read(65536)
         if not chunk:
             return bytes(raw)
         raw += chunk
@@ -213,8 +252,8 @@ def main(argv=None) -> int:
                         "detail": f"certificate exceeds {MAX_CERTIFICATE_BYTES} bytes",
                     }],
                 }
-                print(json.dumps(result, sort_keys=True) if as_json
-                      else "INVALID certificate: too large", flush=True)
+                _print(json.dumps(result, sort_keys=True) if as_json
+                       else "INVALID certificate: too large")
                 return 1
 
             def no_duplicate_keys(pairs):
@@ -245,17 +284,17 @@ def main(argv=None) -> int:
                         }
                     ],
                 }
-                print(json.dumps(result, sort_keys=True) if as_json else "INVALID certificate: not JSON", flush=True)
+                _print(json.dumps(result, sort_keys=True) if as_json else "INVALID certificate: not JSON")
                 return 1
             result = verify(kind, inputs, cert)
             if as_json:
-                print(json.dumps(result, sort_keys=True), flush=True)
+                _print(json.dumps(result, sort_keys=True))
             else:
-                print("VALID certificate" if result["valid"] else "INVALID certificate", flush=True)
+                _print("VALID certificate" if result["valid"] else "INVALID certificate")
                 for check in result["checks"]:
                     mark = "ok " if check["ok"] else "FAIL"
                     detail = f" — {check['detail']}" if check["detail"] else ""
-                    print(f"  [{mark}] {check['check']}{detail}", flush=True)
+                    _print(f"  [{mark}] {check['check']}{detail}")
             return 0 if result["valid"] else 1
         return _usage(as_json, 2)
     except BrokenPipeError:
@@ -278,7 +317,7 @@ def main(argv=None) -> int:
             "excerpt": "",
         }
         try:
-            print(to_json(cert) if as_json else _human(cert), flush=True)
+            _print(to_json(cert) if as_json else _human(cert))
         except BrokenPipeError:
             _silence_broken_pipe()
         return 1
