@@ -121,6 +121,10 @@ def too_large_rejection(prefix: bytes, total: int) -> Rejection:
         f"input is {total} bytes; the limit is {MAX_INPUT_BYTES}",
         f"at most {MAX_INPUT_BYTES} bytes",
         scalar,
+        # The gate point is byte 4096 exactly, even when a multibyte
+        # character crosses it and the scalar count stops before it.
+        byte_start=MAX_INPUT_BYTES,
+        byte_end=MAX_INPUT_BYTES,
     )
 
 

@@ -549,7 +549,9 @@ def _satisfies_bounds(version, bounds, gate):
 
 def _parse_witness_version(text):
     """Verifier's own strict version reader for algebra witnesses."""
-    if not isinstance(text, str) or not text or len(text) > 256:
+    # Longest canonical witness inside the grammar limits: three
+    # 15-digit core numbers, 32 identifiers of 64 chars, dots and dash.
+    if not isinstance(text, str) or not text or len(text) > 2127:
         return None
     core, dash, pre = text.partition("-")
     parts = core.split(".")
@@ -633,12 +635,34 @@ def _candidate_witness(bounds, gate):
             _version_dict(seed["major"] + 1, 0, 0),
         ]
         if seed.get("prerelease"):
-            variants.append(
-                _version_dict(
-                    seed["major"], seed["minor"], seed["patch"],
-                    list(seed["prerelease"]) + ["1"],
+            # Mirror the producer's candidate set exactly, including the
+            # grammar limits a witness must itself satisfy: no appending
+            # past 32 identifiers, prefixes below, last-identifier bump.
+            prerelease = list(seed["prerelease"])
+            if len(prerelease) < 32:
+                variants.append(
+                    _version_dict(
+                        seed["major"], seed["minor"], seed["patch"],
+                        prerelease + ["1"],
+                    )
                 )
-            )
+            for cut in range(len(prerelease) - 1, 0, -1):
+                variants.append(
+                    _version_dict(seed["major"], seed["minor"], seed["patch"],
+                                  prerelease[:cut])
+                )
+            last = prerelease[-1]
+            bumped = None
+            if isinstance(last, str) and _is_ascii_digits(last):
+                if int(last) < 10**15 - 1:
+                    bumped = str(int(last) + 1)
+            elif isinstance(last, str) and len(last) < 64:
+                bumped = last + "0"
+            if bumped is not None:
+                variants.append(
+                    _version_dict(seed["major"], seed["minor"], seed["patch"],
+                                  prerelease[:-1] + [bumped])
+                )
         for variant in variants:
             if max(variant["major"], variant["minor"], variant["patch"]) > 10**15 - 1:
                 continue
@@ -872,7 +896,11 @@ def _check_rejection(checks, data, cert):
     checks.add("position_shape", shape_ok, f"span {_short(start)}:{_short(end)} of {len(text)}")
     if not shape_ok:
         return
-    if rule == "invalid_utf8":
+    if rule == "input_too_large":
+        # The gate point is byte 4096 exactly, even when a multibyte
+        # character crosses it and the scalar count stops before it.
+        byte_start = byte_end = 4096
+    elif rule == "invalid_utf8":
         # The byte span is the raw bad bytes, re-derived from the decode
         # error itself; the replacement character's 3 bytes are not it.
         try:

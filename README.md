@@ -94,6 +94,7 @@ rejected with a named rule rather than approximated.
 | Resource limits are exact at the boundary (16 alternatives / 64 comparators / 32 identifiers accepted, one more rejected by name) | `test_at_the_limit_the_grammar_decides`, `test_one_past_the_limit_names_the_limit_rule` |
 | Hostile Unicode (bidi, zero-width, BOM, full-width digits, astral plane) rejected with a named rule; a tab separates comparators in ranges but is rejected in versions | `test_named_rule_and_certificate_verifies` |
 | Certificates are byte-identical under any `PYTHONHASHSEED`; trace order is part of the claim | `test_certificate_bytes_do_not_depend_on_hash_seed`, `test_reversed_trace_fails_verification` |
+| Algebra witnesses stay inside the grammar limits (32 identifiers, 64-char identifiers) and verify; non-UTF-8 argv is hashed/positioned as the raw bytes typed; oversize is rejected at byte 4096 even when a multibyte character crosses it; a closed stdout and `--json` usage errors stay structured | `test_witness_never_has_33_prerelease_identifiers`, `test_long_identifier_witness_verifies`, `test_prerelease_prefix_witness_found_and_unknown_audited`, `test_non_utf8_argv_hash_and_position_are_the_raw_bytes`, `test_multibyte_char_crossing_gate_rejected_at_byte_4096`, `test_broken_pipe_is_exit_1_without_traceback`, `test_json_usage_errors_are_one_json_object` |
 
 ## Decisions
 

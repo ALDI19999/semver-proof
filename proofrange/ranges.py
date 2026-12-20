@@ -213,14 +213,38 @@ class Alternative:
                 Version(seed.major + 1, 0, 0),
             ]
             if seed.prerelease:
-                variants.append(
-                    Version(
-                        seed.major,
-                        seed.minor,
-                        seed.patch,
-                        seed.prerelease + ("1",),
+                # A witness must be a version this tool itself accepts:
+                # appending past 32 identifiers would break that, so at
+                # the limit only same-length moves are offered.
+                if len(seed.prerelease) < MAX_IDENTIFIERS:
+                    variants.append(
+                        Version(
+                            seed.major,
+                            seed.minor,
+                            seed.patch,
+                            seed.prerelease + ("1",),
+                        )
                     )
-                )
+                # Prefixes lie below the seed (0.0.0-0 < 0.0.0-0.0), and
+                # bumping the last identifier lies just above it without
+                # growing the identifier count.
+                for cut in range(len(seed.prerelease) - 1, 0, -1):
+                    variants.append(
+                        Version(seed.major, seed.minor, seed.patch,
+                                seed.prerelease[:cut])
+                    )
+                last = seed.prerelease[-1]
+                bumped = None
+                if last.isascii() and last.isdigit():
+                    if int(last) < 10**15 - 1:
+                        bumped = str(int(last) + 1)
+                elif len(last) < MAX_IDENTIFIER_CHARS:
+                    bumped = last + "0"
+                if bumped is not None:
+                    variants.append(
+                        Version(seed.major, seed.minor, seed.patch,
+                                seed.prerelease[:-1] + (bumped,))
+                    )
             for variant in variants:
                 if max(variant.major, variant.minor, variant.patch) > 10**15 - 1:
                     continue  # witness must be a version this tool accepts

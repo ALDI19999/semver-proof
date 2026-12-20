@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sys
 
 from .cert import (
@@ -45,9 +46,38 @@ Exit codes: 0 accepted/satisfies/valid, 1 rejected/does-not-satisfy/invalid,
 
 
 def _bytes_of(argument: str) -> bytes:
-    # surrogatepass lets undecodable argv bytes reach the gate as bytes,
-    # where they are rejected as invalid_utf8 instead of crashing here.
-    return argument.encode("utf-8", "surrogatepass")
+    # os.fsencode reverses the surrogateescape decoding Python applied
+    # to argv, so undecodable bytes reach the gate exactly as typed:
+    # the certificate hash and byte positions describe the raw input,
+    # not a CESU re-encoding of it.
+    try:
+        return os.fsencode(argument)
+    except UnicodeEncodeError:
+        return argument.encode("utf-8", "surrogatepass")
+
+
+def _usage(as_json, code, to_stdout=False):
+    """Usage text, or in --json mode exactly one JSON object (SPEC s7)."""
+    if as_json:
+        payload = {"usage": USAGE}
+        if code:
+            payload["error"] = "usage"
+        print(json.dumps(payload, sort_keys=True), flush=True)
+    elif code and not to_stdout:
+        print(USAGE, file=sys.stderr, flush=True)
+    else:
+        print(USAGE, flush=True)
+    return code
+
+
+def _silence_broken_pipe():
+    """Point stdout at /dev/null so interpreter shutdown does not turn
+    a handled BrokenPipeError into exit 120 with a stderr traceback."""
+    try:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+    except (OSError, ValueError):
+        pass
 
 
 def _human(cert: dict) -> str:
@@ -101,7 +131,7 @@ def _human(cert: dict) -> str:
 
 
 def _emit(cert, as_json):
-    print(to_json(cert) if as_json else _human(cert))
+    print(to_json(cert) if as_json else _human(cert), flush=True)
     return 0 if cert["verdict"] in ("accepted", "satisfies") else 1
 
 
@@ -142,11 +172,11 @@ def main(argv=None) -> int:
         head, tail = argv, []
     as_json = "--json" in head
     argv = [arg for arg in head if arg != "--json"] + tail
-    if not argv or argv[0] in ("-h", "--help", "help"):
-        print(USAGE)
-        return 0 if argv else 2
-    command, args = argv[0], argv[1:]
+    command = argv[0] if argv else ""
     try:
+        if not argv or argv[0] in ("-h", "--help", "help"):
+            return _usage(as_json, 0 if argv else 2, to_stdout=True)
+        args = argv[1:]
         if command in ("version", "range"):
             if args == ["--stdin"]:
                 prefix, total, digest = _read_streamed_input()
@@ -159,24 +189,20 @@ def main(argv=None) -> int:
                     else range_certificate(data)
                 )
             else:
-                print(USAGE, file=sys.stderr)
-                return 2
+                return _usage(as_json, 2)
             return _emit(cert, as_json)
         if command == "satisfies":
             if len(args) != 2:
-                print(USAGE, file=sys.stderr)
-                return 2
+                return _usage(as_json, 2)
             cert = satisfies_certificate(_bytes_of(args[0]), _bytes_of(args[1]))
             return _emit(cert, as_json)
         if command == "verify":
             if not args or args[0] not in ("version", "range", "satisfies"):
-                print(USAGE, file=sys.stderr)
-                return 2
+                return _usage(as_json, 2)
             kind = args[0]
             inputs = [_bytes_of(arg) for arg in args[1:]]
             if len(inputs) != (2 if kind == "satisfies" else 1):
-                print(USAGE, file=sys.stderr)
-                return 2
+                return _usage(as_json, 2)
             raw = _read_certificate_bytes()
             if raw is None:
                 result = {
@@ -188,7 +214,7 @@ def main(argv=None) -> int:
                     }],
                 }
                 print(json.dumps(result, sort_keys=True) if as_json
-                      else "INVALID certificate: too large")
+                      else "INVALID certificate: too large", flush=True)
                 return 1
 
             def no_duplicate_keys(pairs):
@@ -219,21 +245,21 @@ def main(argv=None) -> int:
                         }
                     ],
                 }
-                print(json.dumps(result, sort_keys=True) if as_json else "INVALID certificate: not JSON")
+                print(json.dumps(result, sort_keys=True) if as_json else "INVALID certificate: not JSON", flush=True)
                 return 1
             result = verify(kind, inputs, cert)
             if as_json:
-                print(json.dumps(result, sort_keys=True))
+                print(json.dumps(result, sort_keys=True), flush=True)
             else:
-                print("VALID certificate" if result["valid"] else "INVALID certificate")
+                print("VALID certificate" if result["valid"] else "INVALID certificate", flush=True)
                 for check in result["checks"]:
                     mark = "ok " if check["ok"] else "FAIL"
                     detail = f" — {check['detail']}" if check["detail"] else ""
-                    print(f"  [{mark}] {check['check']}{detail}")
+                    print(f"  [{mark}] {check['check']}{detail}", flush=True)
             return 0 if result["valid"] else 1
-        print(USAGE, file=sys.stderr)
-        return 2
+        return _usage(as_json, 2)
     except BrokenPipeError:
+        _silence_broken_pipe()
         return 1
     except Exception as err:  # last-resort guard: never leak a traceback
         cert = {
@@ -251,7 +277,10 @@ def main(argv=None) -> int:
             },
             "excerpt": "",
         }
-        print(to_json(cert) if as_json else _human(cert))
+        try:
+            print(to_json(cert) if as_json else _human(cert), flush=True)
+        except BrokenPipeError:
+            _silence_broken_pipe()
         return 1
 
 

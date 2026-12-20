@@ -33,6 +33,10 @@ def streamed_certificate(kind, prefix: bytes, total: int, digest: str) -> dict:
                 else range_certificate(prefix))
     text = prefix[:MAX_INPUT_BYTES].decode("utf-8", "replace")
     rejection = too_large_rejection(prefix, total)
+    position = position_dict(text, rejection.scalar_start, rejection.scalar_end)
+    if rejection.byte_start is not None:
+        position["byte_offset"] = rejection.byte_start
+        position["byte_end"] = rejection.byte_end
     return {
         "cert_version": CERT_VERSION,
         "kind": kind,
@@ -41,8 +45,7 @@ def streamed_certificate(kind, prefix: bytes, total: int, digest: str) -> dict:
         "rule_id": rejection.rule_id,
         "message": rejection.message,
         "expected": rejection.expected,
-        "position": position_dict(
-            text, rejection.scalar_start, rejection.scalar_end),
+        "position": position,
         "excerpt": excerpt(text, rejection.scalar_start, rejection.scalar_end),
     }
 

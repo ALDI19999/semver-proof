@@ -201,7 +201,11 @@ a crash.
 
 `0` accepted / satisfies / certificate valid · `1` rejected / does not
 satisfy / certificate invalid · `2` usage error. JSON mode (`--json`)
-prints exactly one JSON object on stdout and nothing else. `--` ends
+prints exactly one JSON object on stdout and nothing else, usage errors
+included. A closed stdout (broken pipe) exits `1` with no traceback.
+Command-line arguments are raw bytes: undecodable argv reaches the gate
+exactly as typed, so hashes and byte positions describe the real input.
+`--` ends
 flag parsing, so flag-like input (`version -- --json`) reaches the gate.
 `--stdin` streams: the whole stream is hashed and counted while only a
 bounded prefix is kept, so an oversize certificate's `input_sha256` and
